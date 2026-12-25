@@ -453,7 +453,8 @@ impl GlyphApp {
         let position = if always_on_top {
             cursor_near_popup_position(width, 600.0)
         } else {
-            window::Position::Centered
+            let work = primary_work_area();
+            sanitize_window_position(None, None, width, 600.0, work)
         };
 
         // Fast path: reuse warm hidden HistoryPopup HWND (opens in <5ms, avoids iced_winit close-spin bug!).
@@ -1953,6 +1954,20 @@ fn force_hide_title(title: &str) {
         if len > 0 && String::from_utf16_lossy(&buf[..len]) == ctx.target {
             apply_skip_taskbar_hwnd(hwnd);
             let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+            // Park the tiny minimized WS_EX_TOOLWINDOW stub off-screen so Windows
+            // never draws a 160x28 black bar over apps (e.g. Task Manager).
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+            };
+            let _ = SetWindowPos(
+                hwnd,
+                HWND::default(),
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
         BOOL(1)
     }
