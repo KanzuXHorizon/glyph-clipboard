@@ -115,10 +115,20 @@ pub fn format_relative_time(ts_ms: i64, now_ms: i64) -> String {
     }
 }
 
-/// Returns the timeline bucket label for grouping History items cleanly by day.
+/// Returns true when an item was copied within the last 15 minutes (highlighted in UI).
+pub fn is_recent_15m(ts_ms: i64, now_ms: i64) -> bool {
+    let diff_s = (now_ms - ts_ms).max(0) / 1000;
+    diff_s < 15 * 60
+}
+
+/// Returns the timeline bucket label for grouping History items cleanly by time window.
 pub fn timeline_bucket(ts_ms: i64, now_ms: i64) -> &'static str {
     let diff_s = (now_ms - ts_ms).max(0) / 1000;
-    if diff_s < 86_400 {
+    if diff_s < 15 * 60 {
+        "LAST 15 MIN"
+    } else if diff_s < 3600 {
+        "LAST HOUR"
+    } else if diff_s < 86_400 {
         "TODAY"
     } else if diff_s < 172_800 {
         "YESTERDAY"
@@ -240,6 +250,7 @@ pub struct GlyphUiState {
     pub snippets_sort: SortMode,
     pub view_layout: ViewLayout,
     pub type_filter: TypeFilter,
+    pub collapsed_buckets: std::collections::HashSet<&'static str>,
     pub preview_mode: PreviewMode,
     pub preview_always_on_top: bool,
     pub drag: Option<DragReorderState>,
@@ -288,6 +299,7 @@ impl Default for GlyphUiState {
             snippets_sort: SortMode::Manual,
             view_layout: ViewLayout::List,
             type_filter: TypeFilter::All,
+            collapsed_buckets: std::collections::HashSet::new(),
             preview_mode: PreviewMode::SeparateWindow,
             preview_always_on_top: false,
             drag: None,

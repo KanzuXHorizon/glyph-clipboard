@@ -13,8 +13,8 @@ use crate::ui::icons::{
     ICON_TEXT, ICON_TRANSFORM, ICON_TRASH,
 };
 use crate::ui::state::{
-    timeline_bucket, ActiveTab, DisplayItem, GlyphUiState, PasteMode, PreviewMode, SortMode,
-    TypeFilter, ViewLayout,
+    is_recent_15m, timeline_bucket, ActiveTab, DisplayItem, GlyphUiState, PasteMode, PreviewMode,
+    SortMode, TypeFilter, ViewLayout,
 };
 use crate::ui::theme::{
     card_style, flat_style, parse_hex_color, DesignTokens, Density, SyntaxPalette, ThemeMode,
@@ -76,6 +76,7 @@ pub enum Message {
     CycleSortMode,
     ToggleViewLayout,
     SetTypeFilter(TypeFilter),
+    ToggleTimelineBucket(&'static str),
     SetSortMode(SortMode),
     ResetManualOrder,
     MoveItemOrder(ClipId, isize),
@@ -667,6 +668,7 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
     let mut last_bucket: Option<&'static str> = None;
 
     for (idx, item) in filtered.iter().enumerate() {
+        let mut is_collapsed = false;
         if show_timeline {
             let ts = match state.active_sort_mode() {
                 SortMode::RecentlyUsed => item.last_used_at,
@@ -674,6 +676,7 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
                 _ => item.last_copied_at,
             };
             let bucket = timeline_bucket(ts, now_ms);
+            is_collapsed = state.collapsed_buckets.contains(bucket);
             if last_bucket != Some(bucket) {
                 if last_bucket.is_some() {
                     list = list.push(Space::with_height(4));
@@ -690,22 +693,62 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
                         timeline_bucket(its, now_ms) == bucket
                     })
                     .count();
-                list = list.push(
-                    container(
-                        row![
-                            text(bucket).size(10).color(t.accent),
-                            text(format!("· {bcount}")).size(10).color(t.text_muted),
-                        ]
-                        .spacing(5)
-                        .align_y(Alignment::Center),
-                    )
-                    .padding([2, 6]),
-                );
-                y_cursor += 20.0 + row_gap;
+                let is_fresh_bucket = bucket == "LAST 15 MIN";
+                let arrow = if is_collapsed { "▸" } else { "▾" };
+                let label_color = if is_fresh_bucket {
+                    Color::from_rgb8(121, 226, 255) // Spark Cyan highlight for <15m
+                } else {
+                    t.accent
+                };
+                let bg_col = if is_fresh_bucket {
+                    Color::from_rgba8(121, 226, 255, 0.10)
+                } else {
+                    Color::TRANSPARENT
+                };
+                let header_btn = button(
+                    row![
+                        text(arrow).size(11).color(label_color),
+                        text(bucket).size(10).color(label_color),
+                        text(format!("· {bcount}")).size(10).color(t.text_muted),
+                        Space::with_width(Length::Fill),
+                        text(if is_collapsed { "Show" } else { "Hide" })
+                            .size(10)
+                            .color(t.text_muted),
+                    ]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::ToggleTimelineBucket(bucket))
+                .padding([3, 8])
+                .width(Length::Fill)
+                .style(move |_, status| button::Style {
+                    background: Some(Background::Color(match status {
+                        button::Status::Hovered => t.surface_hover,
+                        _ => bg_col,
+                    })),
+                    border: Border {
+                        color: if is_fresh_bucket {
+                            Color::from_rgba8(121, 226, 255, 0.25)
+                        } else {
+                            Color::TRANSPARENT
+                        },
+                        width: if is_fresh_bucket { 1.0 } else { 0.0 },
+                        radius: 6.0.into(),
+                    },
+                    text_color: label_color,
+                    ..Default::default()
+                });
+                list = list.push(header_btn);
+                y_cursor += 24.0 + row_gap;
                 last_bucket = Some(bucket);
+            }
+            if is_collapsed {
+                continue;
             }
         }
         let selected = state.selected_id == Some(item.id);
+        let is_fresh = is_recent_15m(item.last_copied_at, now_ms);
+        let _ = is_collapsed;
         let row_est_h = match (selected, state.density) {
             (true, Density::Compact) => 94.0,
             (true, Density::Comfortable) => 104.0,
@@ -742,6 +785,7 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
             can_reorder,
             is_being_dragged,
             allow_raster_thumb,
+            is_fresh,
             state.density,
             t,
         ));
@@ -900,6 +944,7 @@ fn render_item_row<'a>(
     can_reorder: bool,
     is_being_dragged: bool,
     allow_raster_thumb: bool,
+    is_fresh: bool,
     density: Density,
     t: DesignTokens,
 ) -> Element<'a, Message> {
@@ -981,12 +1026,17 @@ fn render_item_row<'a>(
         format!("{} · {}", item.source_app, item.relative_time)
     };
 
+    let meta_color = if is_fresh {
+        Color::from_rgb8(121, 226, 255) // highlight fresh (<15m) metadata in Spark Cyan
+    } else {
+        t.text_muted
+    };
     let text_col = column![
         text(primary_line)
             .size(13)
             .color(t.text_primary)
             .wrapping(text::Wrapping::None),
-        text(meta_text).size(11).color(t.text_muted),
+        text(meta_text).size(11).color(meta_color),
     ]
     .spacing(2)
     .width(Length::Fill);

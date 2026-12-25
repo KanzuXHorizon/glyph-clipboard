@@ -912,6 +912,12 @@ impl GlyphApp {
                 self.state.stabilize_selection();
                 Task::none()
             }
+            Message::ToggleTimelineBucket(bucket) => {
+                if !self.state.collapsed_buckets.remove(bucket) {
+                    self.state.collapsed_buckets.insert(bucket);
+                }
+                Task::none()
+            }
             Message::SetSortMode(mode) => {
                 self.state.set_active_sort_mode(mode);
                 self.state.drag = None;
