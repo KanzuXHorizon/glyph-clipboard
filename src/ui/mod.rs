@@ -402,10 +402,22 @@ impl GlyphApp {
             let input_t = text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
             return Task::batch([focus_t, input_t]);
         }
+        // Reset stale search query on fresh Win+V summon so latest clips are immediately visible.
+        if always_on_top {
+            self.state.query.clear();
+            self.state.tab = ActiveTab::History;
+            self.state.pending_new_items = 0;
+            self.state.stabilize_selection();
+        }
         let width = DesignTokens::for_mode(self.state.theme).popup_width;
+        let position = if always_on_top {
+            cursor_near_popup_position(width, 600.0)
+        } else {
+            window::Position::Centered
+        };
         let (hid, open_t) = window::open(window::Settings {
             size: Size::new(width, 600.0),
-            position: window::Position::Centered,
+            position,
             decorations: false,
             resizable: true,
             level: if always_on_top {
@@ -419,17 +431,9 @@ impl GlyphApp {
         self.windows.insert(hid, WindowRole::HistoryPopup);
         self.history_window = Some(hid);
         self.focused_window = Some(hid);
-        let skip_tb = Task::perform(
-            async move {
-                std::thread::sleep(Duration::from_millis(80));
-                apply_skip_taskbar_to_title("GLYPH");
-            },
-            |_| Message::Noop,
-        );
         Task::batch([
             open_t.map(move |id| Message::WindowOpened(id, WindowRole::HistoryPopup)),
             text_input::focus(text_input::Id::new(SEARCH_INPUT_ID)),
-            skip_tb,
         ])
     }
 
@@ -680,7 +684,7 @@ impl GlyphApp {
                         self.history_window = Some(id);
                         return Task::perform(
                             async move {
-                                std::thread::sleep(Duration::from_millis(120));
+                                std::thread::sleep(Duration::from_millis(25));
                                 apply_skip_taskbar_to_title("GLYPH");
                             },
                             |_| Message::Noop,
@@ -1593,7 +1597,13 @@ impl GlyphApp {
         }
 
         if self.live_queue.is_some() || self.cmd_queue.is_some() {
-            let live_tick = iced::time::every(Duration::from_millis(16)).map(|_| Message::Noop);
+            // Fast 16ms polling while popup is open; calm 45ms when tucked in tray to save idle CPU.
+            let interval = if self.history_window.is_some() {
+                Duration::from_millis(16)
+            } else {
+                Duration::from_millis(45)
+            };
+            let live_tick = iced::time::every(interval).map(|_| Message::Noop);
             subs.push(live_tick);
         }
 
@@ -1766,6 +1776,21 @@ pub fn sanitize_window_position(
     let cx = wl + ((ww - w) * 0.5).max(0.0);
     let cy = wt + ((wh - h) * 0.5).max(0.0);
     window::Position::Specific(Point::new(cx.round(), cy.round()))
+}
+
+/// Positions the Win+V popup near the current mouse cursor while clamping cleanly
+/// inside the visible primary work area (never overflows under the taskbar).
+fn cursor_near_popup_position(w: f32, h: f32) -> window::Position {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let work = primary_work_area();
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+        let cx = (pt.x as f32 + 12.0).clamp(work.0 + 8.0, (work.0 + work.2 - w - 8.0).max(work.0 + 8.0));
+        let cy = (pt.y as f32 + 12.0).clamp(work.1 + 8.0, (work.1 + work.3 - h - 8.0).max(work.1 + 8.0));
+        return window::Position::Specific(Point::new(cx.round(), cy.round()));
+    }
+    window::Position::Centered
 }
 
 fn primary_work_area() -> (f32, f32, f32, f32) {

@@ -130,12 +130,11 @@ fn main() {
         let store_ms = t_store.elapsed().as_secs_f64() * 1000.0;
 
         let t_idx = Instant::now();
-        let _index = store.build_bounded_index(10_000).ok();
-        let idx_ms = t_idx.elapsed().as_secs_f64() * 1000.0;
         let items = glyph::ui::GlyphApp::load_display_items_from_store(&store, 100);
+        let idx_ms = t_idx.elapsed().as_secs_f64() * 1000.0;
 
         if is_profile {
-            println!("STARTUP_PROFILE store_open_ms={store_ms:.2} index_build_ms={idx_ms:.2}");
+            println!("STARTUP_PROFILE store_open_ms={store_ms:.2} load_items_ms={idx_ms:.2}");
         }
 
         // Dedicated encrypted store handle for the background clipboard capture worker.
