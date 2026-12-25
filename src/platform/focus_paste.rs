@@ -201,8 +201,9 @@ pub fn restore_focus_to_target(expected: &TargetIdentity) {
     let _ = unsafe { SetForegroundWindow(hwnd) };
 }
 
-/// Restores focus to `expected`, revalidates destination identity immediately
-/// before `SendInput`, and injects Ctrl+V only when safe.
+/// Restores focus to `expected`, waits briefly for Windows to finish the asynchronous
+/// foreground switch, revalidates destination identity immediately before `SendInput`,
+/// and injects Ctrl+V only when safe.
 pub fn safe_paste_to_target(
     expected: &TargetIdentity,
     is_vault: bool,
@@ -213,8 +214,20 @@ pub fn safe_paste_to_target(
         return PasteOutcome::DecisionBlocked(PasteSafetyDecision::CancelUncertainTarget);
     }
 
-    let _ = unsafe { SetForegroundWindow(hwnd) };
-    let current = capture_foreground_identity();
+    // `SetForegroundWindow` is asynchronous on Windows; poll briefly until the target
+    // actually becomes foreground instead of failing immediately with CancelUncertainTarget.
+    let mut current = capture_foreground_identity();
+    if current.as_ref().map(|c| c.hwnd) != Some(expected.hwnd) {
+        let _ = unsafe { SetForegroundWindow(hwnd) };
+        for _ in 0..14 {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            current = capture_foreground_identity();
+            if current.as_ref().map(|c| c.hwnd) == Some(expected.hwnd) {
+                break;
+            }
+        }
+    }
+
     let decision = evaluate_paste_destination(
         expected,
         current.as_ref(),
@@ -225,6 +238,9 @@ pub fn safe_paste_to_target(
     if decision != PasteSafetyDecision::AllowInject {
         return PasteOutcome::DecisionBlocked(decision);
     }
+
+    // Small settle delay so the destination edit control is ready for Ctrl+V.
+    std::thread::sleep(std::time::Duration::from_millis(15));
 
     let inputs = [
         key_input(VK_CONTROL.0, false),

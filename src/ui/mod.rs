@@ -1305,7 +1305,9 @@ impl GlyphApp {
                             PasteMode::CopyOnly => "Copied to clipboard".into(),
                         };
                         self.state.show_actions = false;
-                        if self.state.invocation_mode == InvocationMode::HotkeyQuickPaste {
+                        if self.state.invocation_mode == InvocationMode::HotkeyQuickPaste
+                            && mode != PasteMode::CopyOnly
+                        {
                             if let Some(target) = self.last_paste_target.clone() {
                                 let hide_task = if let Some(hid) = self.history_window {
                                     self.hide_history_popup(hid)
@@ -1313,7 +1315,7 @@ impl GlyphApp {
                                     Task::none()
                                 };
                                 std::thread::spawn(move || {
-                                    std::thread::sleep(Duration::from_millis(45));
+                                    std::thread::sleep(Duration::from_millis(30));
                                     let _ = safe_paste_to_target(&target, false, false);
                                 });
                                 return hide_task;
@@ -1526,7 +1528,12 @@ impl GlyphApp {
                 for cmd in cmds {
                     match cmd {
                         RuntimeCommand::TogglePopupFromHotkey(target) => {
-                            self.last_paste_target = target;
+                            // Never overwrite the real destination app with GLYPH's own HWND.
+                            if let Some(ref t) = target {
+                                if t.pid != std::process::id() {
+                                    self.last_paste_target = Some(t.clone());
+                                }
+                            }
                             self.state.invocation_mode = InvocationMode::HotkeyQuickPaste;
                             if let Some(hid) = self.history_window {
                                 if self.history_visible && self.focused_window == Some(hid) {
