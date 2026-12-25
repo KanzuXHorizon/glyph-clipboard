@@ -807,6 +807,9 @@ impl GlyphApp {
                         self.preview_geometry.2 = size.width;
                         self.preview_geometry.3 = size.height;
                         self.persist_settings_snapshot();
+                    } else if self.history_window == Some(id) {
+                        // Keep viewport height synced with window resize even before scrolling.
+                        self.state.scroll_viewport_h = (size.height - 204.0).max(160.0);
                     }
                     Task::none()
                 }
@@ -1487,8 +1490,11 @@ impl GlyphApp {
                 self.state.dismiss_all_menus();
                 Task::none()
             }
-            Message::HistoryScrolled(y) => {
+            Message::HistoryScrolled(y, vp_h) => {
                 self.state.scroll_offset_y = y;
+                if vp_h > 40.0 {
+                    self.state.scroll_viewport_h = vp_h;
+                }
                 if y <= 8.0 {
                     self.state.pending_new_items = 0;
                 }

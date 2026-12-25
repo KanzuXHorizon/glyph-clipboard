@@ -89,7 +89,7 @@ pub enum Message {
     WindowEvent(iced::window::Id, iced::window::Event),
     WindowOpened(iced::window::Id, crate::ui::WindowRole),
     WindowUnfocused,
-    HistoryScrolled(f32),
+    HistoryScrolled(f32, f32),
     JumpToTop,
     LiveClipCaptured(DisplayItem),
     Noop,
@@ -655,10 +655,14 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
     }
     let mut y_cursor = 0.0f32;
     let row_gap = state.density.row_spacing();
-    // Allow row 0 (y_cursor == 0.0) to render its real rounded thumbnail when scrolled to the top!
-    let vp_top = (state.scroll_offset_y - 4.0).max(0.0);
-    // Conservative visible scroll height inside the 600px HistoryPopup.
-    let vp_bottom = state.scroll_offset_y + 320.0;
+    let vp_h = if state.scroll_viewport_h > 40.0 {
+        state.scroll_viewport_h
+    } else {
+        // Initial fallback before the first `on_scroll` reports exact measured bounds.
+        396.0
+    };
+    let vp_top = (state.scroll_offset_y - 2.0).max(0.0);
+    let vp_bottom = state.scroll_offset_y + vp_h;
     let show_timeline = state.tab == ActiveTab::History
         && matches!(
             state.active_sort_mode(),
@@ -756,8 +760,14 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
             (false, Density::Comfortable) => 64.0,
         };
         // tiny-skia 0.13 rasterized `image` widgets can bleed past scrollable bounds when
-        // partially clipped; swap to crisp vector ICON_IMAGE whenever outside safe bounds.
-        let allow_raster_thumb = y_cursor >= vp_top && (y_cursor + 52.0) <= vp_bottom;
+        // partially clipped; check the actual thumbnail box against the measured viewport.
+        let (thumb_top, thumb_bottom) = if selected {
+            (y_cursor + 6.0, y_cursor + 46.0)
+        } else {
+            let pad_y = (row_est_h - 36.0) * 0.5;
+            (y_cursor + pad_y, y_cursor + pad_y + 36.0)
+        };
+        let allow_raster_thumb = thumb_top >= vp_top && thumb_bottom <= vp_bottom;
         let just_copied = state.copied_item_id == Some(item.id);
         let is_drag_target = state
             .drag
@@ -805,8 +815,13 @@ fn render_grid_body<'a>(
     t: DesignTokens,
 ) -> Element<'a, Message> {
     let mut grid = column![].spacing(8);
-    let vp_top = (state.scroll_offset_y - 4.0).max(0.0);
-    let vp_bottom = state.scroll_offset_y + 360.0;
+    let vp_h = if state.scroll_viewport_h > 40.0 {
+        state.scroll_viewport_h
+    } else {
+        396.0
+    };
+    let vp_top = (state.scroll_offset_y - 2.0).max(0.0);
+    let vp_bottom = state.scroll_offset_y + vp_h;
     let mut y_cursor = 0.0f32;
 
     for pair in filtered.chunks(2) {
@@ -2156,7 +2171,7 @@ fn styled_scroll_inner<'a>(
     if let Some(scroll_id) = id {
         sc = sc
             .id(scroll_id)
-            .on_scroll(|vp| Message::HistoryScrolled(vp.absolute_offset().y));
+            .on_scroll(|vp| Message::HistoryScrolled(vp.absolute_offset().y, vp.bounds().height));
     }
     sc.style(move |_, status| {
         let thumb = match status {
