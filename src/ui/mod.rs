@@ -30,32 +30,30 @@ use iced::window;
 use iced::{Element, Point, Size, Subscription, Task, Theme};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-static UI_WAKE: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+static UI_WAKE_TX: OnceLock<Mutex<Option<iced::futures::channel::mpsc::UnboundedSender<()>>>> =
+    OnceLock::new();
 
-/// Wakes the resident UI subscription thread immediately when a hotkey, tray click,
-/// or clipboard capture arrives (0.00% CPU while idle in the system tray).
+/// Wakes the resident UI subscription asynchronously when a hotkey, tray click,
+/// or clipboard capture arrives (0.00% CPU, zero extra OS threads while idle).
 pub fn notify_ui_wake() {
-    let pair = UI_WAKE.get_or_init(|| (Mutex::new(0), Condvar::new()));
-    if let Ok(mut seq) = pair.0.lock() {
-        *seq = seq.wrapping_add(1);
-        pair.1.notify_one();
+    let slot = UI_WAKE_TX.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = slot.lock() {
+        if let Some(ref tx) = *guard {
+            let _ = tx.unbounded_send(());
+        }
     }
 }
 
-fn wait_for_ui_wake(last_seq: &mut u64) {
-    let pair = UI_WAKE.get_or_init(|| (Mutex::new(0), Condvar::new()));
-    if let Ok(mut seq) = pair.0.lock() {
-        while *seq == *last_seq {
-            seq = match pair.1.wait(seq) {
-                Ok(g) => g,
-                Err(e) => e.into_inner(),
-            };
-        }
-        *last_seq = *seq;
+fn register_ui_wake_receiver() -> iced::futures::channel::mpsc::UnboundedReceiver<()> {
+    let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+    let slot = UI_WAKE_TX.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(tx);
     }
+    rx
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +107,7 @@ pub struct GlyphApp {
     windows: HashMap<window::Id, WindowRole>,
     history_window: Option<window::Id>,
     history_visible: bool,
+    last_history_shown_at: Option<Instant>,
     preview_window: Option<window::Id>,
     focused_window: Option<window::Id>,
     preview_geometry: (Option<f32>, Option<f32>, f32, f32),
@@ -186,6 +185,7 @@ impl GlyphApp {
                     windows: HashMap::new(),
                     history_window: None,
                     history_visible: false,
+                    last_history_shown_at: None,
                     preview_window: None,
                     focused_window: None,
                     preview_geometry: preview_geo,
@@ -211,6 +211,7 @@ impl GlyphApp {
                     position: window::Position::Centered,
                     decorations: false,
                     resizable: true,
+                    exit_on_close_request: false,
                     icon: crate::ui::icons::load_embedded_window_icon(),
                     ..Default::default()
                 });
@@ -362,6 +363,7 @@ impl GlyphApp {
                 &self.draft_editor,
                 &self.preview_editor,
             ),
+            _ if !self.history_visible => iced::widget::Space::new(0, 0).into(),
             _ => render_popup(
                 &self.state,
                 &self.full_texts,
@@ -430,7 +432,12 @@ impl GlyphApp {
     fn hide_history_popup(&mut self, hid: window::Id) -> Task<Message> {
         self.history_visible = false;
         self.state.dismiss_all_menus();
-        window::change_mode(hid, window::Mode::Hidden)
+        let _ = hid;
+        // Minimize silently (SW_SHOWMINNOACTIVE) rather than Mode::Hidden/close:
+        // avoids iced_winit 0.13's hidden/zero-window 100% CPU spin while staying
+        // off the taskbar (WS_EX_TOOLWINDOW) at 0.00% CPU.
+        force_hide_title("GLYPH");
+        Task::none()
     }
 
     fn open_history_popup_task(&mut self, always_on_top: bool) -> Task<Message> {
@@ -452,7 +459,9 @@ impl GlyphApp {
         // Fast path: reuse warm hidden HistoryPopup HWND (opens in <5ms, avoids iced_winit close-spin bug!).
         if let Some(hid) = self.history_window {
             self.history_visible = true;
+            self.last_history_shown_at = Some(Instant::now());
             self.focused_window = Some(hid);
+            force_show_and_focus_title("GLYPH");
             let mut batch = vec![
                 window::change_mode(hid, window::Mode::Windowed),
                 window::change_level(
@@ -477,6 +486,7 @@ impl GlyphApp {
             position,
             decorations: false,
             resizable: true,
+            exit_on_close_request: false,
             level: if always_on_top {
                 window::Level::AlwaysOnTop
             } else {
@@ -488,6 +498,7 @@ impl GlyphApp {
         self.windows.insert(hid, WindowRole::HistoryPopup);
         self.history_window = Some(hid);
         self.history_visible = true;
+        self.last_history_shown_at = Some(Instant::now());
         self.focused_window = Some(hid);
         Task::batch([
             open_t.map(move |id| Message::WindowOpened(id, WindowRole::HistoryPopup)),
@@ -759,9 +770,15 @@ impl GlyphApp {
                 }
                 window::Event::Unfocused => {
                     self.state.dismiss_all_menus();
+                    // Ignore transient focus-loss fired while ShowWindow/SetWindowPos is completing.
+                    let just_shown = self
+                        .last_history_shown_at
+                        .map(|t| t.elapsed() < Duration::from_millis(200))
+                        .unwrap_or(false);
                     // Smart auto-hide: hide Win+V popup via Mode::Hidden (never destroy -> zero CPU spin).
                     if self.history_window == Some(id)
                         && self.history_visible
+                        && !just_shown
                         && !self.is_demo
                         && !self.bench_auto_exit
                         && self.state.invocation_mode == InvocationMode::HotkeyQuickPaste
@@ -787,6 +804,19 @@ impl GlyphApp {
                         self.persist_settings_snapshot();
                     }
                     Task::none()
+                }
+                window::Event::CloseRequested => {
+                    if self.history_window == Some(id) && !self.is_demo && !self.bench_auto_exit {
+                        return self.hide_history_popup(id);
+                    }
+                    if self.preview_window == Some(id) {
+                        self.preview_window = None;
+                        self.windows.remove(&id);
+                        self.full_images.clear();
+                        self.full_texts.clear();
+                        return window::close(id);
+                    }
+                    iced::exit()
                 }
                 window::Event::Closed => {
                     let role = self.windows.remove(&id);
@@ -1662,20 +1692,14 @@ impl GlyphApp {
         }
 
         if self.live_queue.is_some() || self.cmd_queue.is_some() {
-            // Event-driven wakeup: blocks on OS Condvar at 0.00% CPU until hotkey/tray/clipboard fires.
+            // Pure async wakeup via unbounded mpsc channel (0.00% CPU, zero OS threads spawned,
+            // never blocks Tokio executor workers).
             let wake_sub = Subscription::run(|| {
-                iced::futures::stream::unfold(0u64, |mut last_seq| async move {
-                    let next = iced::futures::future::lazy(|_| ()).await;
-                    let _ = next;
-                    let mut seq_copy = last_seq;
-                    let res = std::thread::spawn(move || {
-                        wait_for_ui_wake(&mut seq_copy);
-                        seq_copy
-                    })
-                    .join()
-                    .unwrap_or(last_seq);
-                    last_seq = res;
-                    Some((Message::Noop, last_seq))
+                let rx = register_ui_wake_receiver();
+                iced::futures::stream::unfold(rx, |mut rx| async move {
+                    use iced::futures::StreamExt;
+                    rx.next().await?;
+                    Some((Message::Noop, rx))
                 })
             });
             subs.push(wake_sub);
@@ -1890,6 +1914,84 @@ fn primary_work_area() -> (f32, f32, f32, f32) {
         )
     } else {
         (0.0, 0.0, 1440.0, 860.0)
+    }
+}
+
+/// Silently minimizes the `GLYPH` HistoryPopup HWND (`SW_SHOWMINNOACTIVE`) so it
+/// stays at 0.00% CPU in `iced_winit 0.13` without flashing or stealing focus.
+fn force_hide_title(title: &str) {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, ShowWindow, SW_SHOWMINNOACTIVE,
+    };
+
+    struct Ctx<'a> {
+        pid: u32,
+        target: &'a str,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &*(lparam.0 as *const Ctx<'_>);
+        let mut wpid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+        if wpid != ctx.pid {
+            return BOOL(1);
+        }
+        let mut buf = [0u16; 128];
+        let len = GetWindowTextW(hwnd, &mut buf) as usize;
+        if len > 0 && String::from_utf16_lossy(&buf[..len]) == ctx.target {
+            let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+        }
+        BOOL(1)
+    }
+
+    let ctx = Ctx {
+        pid: unsafe { GetCurrentProcessId() },
+        target: title,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&ctx as *const _ as isize));
+    }
+}
+
+/// Explicitly restores and foregrounds the warm `GLYPH` HistoryPopup HWND via Win32
+/// so `Win + V` and tray clicks always bring it back even when minimized.
+fn force_show_and_focus_title(title: &str) {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, SetForegroundWindow, ShowWindow,
+        SW_RESTORE,
+    };
+
+    struct Ctx<'a> {
+        pid: u32,
+        target: &'a str,
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &*(lparam.0 as *const Ctx<'_>);
+        let mut wpid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+        if wpid != ctx.pid {
+            return BOOL(1);
+        }
+        let mut buf = [0u16; 128];
+        let len = GetWindowTextW(hwnd, &mut buf) as usize;
+        if len > 0 && String::from_utf16_lossy(&buf[..len]) == ctx.target {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = SetForegroundWindow(hwnd);
+        }
+        BOOL(1)
+    }
+
+    let ctx = Ctx {
+        pid: unsafe { GetCurrentProcessId() },
+        target: title,
+    };
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&ctx as *const _ as isize));
     }
 }
 
