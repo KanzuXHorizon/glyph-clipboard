@@ -1,0 +1,59 @@
+[package]
+name = "glyph"
+version = "0.1.0"
+edition = "2021"
+description = "GLYPH — Your clipboard, refined. Native private Windows clipboard manager."
+
+[lib]
+name = "glyph"
+path = "src/lib.rs"
+
+[[bin]]
+name = "glyph"
+path = "src/main.rs"
+
+[[bin]]
+name = "glyph-p1-bench"
+path = "src/bin/p1_bench.rs"
+
+[[bin]]
+name = "glyph-p2-bench"
+path = "src/bin/p2_bench.rs"
+
+[features]
+default = []
+ui = ["dep:iced"]
+
+[dependencies]
+aes-gcm = "0.10"
+argon2 = "0.5"
+blake3 = "1.5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rand = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+thiserror = "1"
+zeroize = { version = "1", features = ["derive"] }
+# V1 renderer locked to tiny-skia only; wgpu explicitly excluded.
+iced = { version = "0.13", optional = true, default-features = false, features = ["tiny-skia", "tokio", "svg", "image"] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"

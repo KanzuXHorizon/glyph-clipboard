@@ -1,0 +1,12 @@
+/target
+**/*.rs.bk
+*.db
+*.db-wal
+*.db-shm
+*.bak
+*.tmp
+*.dpapi
+*.bin
+.env
+.DS_Store
+Thumbs.db
