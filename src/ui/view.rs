@@ -694,7 +694,7 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
                     })
                     .count();
                 let is_fresh_bucket = bucket == "LAST 15 MIN";
-                let arrow = if is_collapsed { "▸" } else { "▾" };
+                let arrow = if is_collapsed { "+" } else { "−" };
                 let label_color = if is_fresh_bucket {
                     Color::from_rgb8(121, 226, 255) // Spark Cyan highlight for <15m
                 } else {
