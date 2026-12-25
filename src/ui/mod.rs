@@ -49,6 +49,7 @@ pub enum RuntimeCommand {
 }
 
 pub struct LaunchOptions {
+    pub start_hidden: bool,
     pub open_preview_on_start: bool,
     pub scroll_selected_on_start: bool,
     pub partial_scroll_offset_y: Option<f32>,
@@ -61,6 +62,7 @@ pub struct LaunchOptions {
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
+            start_hidden: false,
             open_preview_on_start: false,
             scroll_selected_on_start: false,
             partial_scroll_offset_y: None,
@@ -122,6 +124,7 @@ impl GlyphApp {
     ) -> iced::Result {
         let is_demo = store.is_none();
         let width = DesignTokens::for_mode(state.theme).popup_width;
+        let start_hidden = opts.start_hidden;
         let open_preview_on_start = opts.open_preview_on_start;
         let scroll_selected_on_start = opts.scroll_selected_on_start;
         let partial_scroll_offset_y = opts.partial_scroll_offset_y;
@@ -171,6 +174,10 @@ impl GlyphApp {
                     cmd_queue,
                 };
                 app.state.preview_always_on_top = always_on_top;
+
+                if start_hidden && !open_preview_on_start {
+                    return (app, Task::none());
+                }
 
                 let (hist_id, open_hist) = window::open(window::Settings {
                     size: Size::new(width, 600.0),
@@ -1199,6 +1206,47 @@ impl GlyphApp {
             Message::ToggleReducedMotion => {
                 self.state.reduced_motion = !self.state.reduced_motion;
                 Task::none()
+            }
+            Message::ToggleAutostart => {
+                let next = !self.state.autostart_enabled;
+                if let Ok(exe) = std::env::current_exe() {
+                    match crate::platform::autostart::set_autostart_enabled(next, &exe) {
+                        Ok(_) => {
+                            self.state.autostart_enabled = next;
+                            return self.show_toast(
+                                if next {
+                                    "Start with Windows enabled"
+                                } else {
+                                    "Start with Windows disabled"
+                                },
+                                false,
+                                2000,
+                            );
+                        }
+                        Err(e) => {
+                            return self.show_toast(format!("Autostart failed: {e}"), true, 4000);
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::ToggleReplaceWinV => {
+                let next = !self.state.replace_win_v;
+                match crate::platform::autostart::set_replace_windows_win_v(next) {
+                    Ok(_) => {
+                        self.state.replace_win_v = next;
+                        self.show_toast(
+                            if next {
+                                "Native Win+V disabled (Win+; kept)"
+                            } else {
+                                "Native Win+V restored"
+                            },
+                            false,
+                            2200,
+                        )
+                    }
+                    Err(e) => self.show_toast(format!("Registry error: {e}"), true, 4000),
+                }
             }
             Message::ToggleActions => {
                 self.state.show_actions = !self.state.show_actions;

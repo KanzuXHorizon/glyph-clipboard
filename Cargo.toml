@@ -20,9 +20,15 @@ path = "src/bin/p1_bench.rs"
 name = "glyph-p2-bench"
 path = "src/bin/p2_bench.rs"
 
+[[bin]]
+name = "glyph-setup"
+path = "src/bin/glyph_setup.rs"
+required-features = ["installer"]
+
 [features]
 default = []
 ui = ["dep:iced"]
+installer = []
 
 [dependencies]
 aes-gcm = "0.10"

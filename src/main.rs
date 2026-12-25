@@ -265,6 +265,8 @@ fn main() {
 
         let mut state = glyph::ui::state::GlyphUiState::with_items(items);
         state.storage_path_label = Some(data_dir.display().to_string());
+        state.autostart_enabled = glyph::platform::autostart::is_autostart_enabled();
+        state.replace_win_v = glyph::platform::autostart::is_windows_win_v_disabled();
         state.history_sort = glyph::ui::state::SortMode::from_str_id(&settings.history_sort_mode);
         state.pinned_sort = glyph::ui::state::SortMode::from_str_id(&settings.pinned_sort_mode);
         state.preview_mode = if settings.preview_mode == "embedded" {
@@ -274,7 +276,9 @@ fn main() {
         };
         state.preview_always_on_top = settings.preview_always_on_top;
 
+        let start_hidden = args.iter().any(|a| a == "--background");
         let opts = glyph::ui::LaunchOptions {
+            start_hidden,
             open_preview_on_start: false,
             scroll_selected_on_start: false,
             partial_scroll_offset_y: None,

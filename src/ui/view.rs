@@ -89,6 +89,8 @@ pub enum Message {
     ToggleSettings,
     TogglePrivacyPause,
     ToggleReducedMotion,
+    ToggleAutostart,
+    ToggleReplaceWinV,
     SetTheme(ThemeMode),
     SetDensity(Density),
     DismissStatus,
@@ -1697,10 +1699,46 @@ fn render_settings_view<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element
     .width(Length::Fill)
     .style(move |_| card_style(t.surface, t.border, 10.0));
 
+    let integration_card = container(
+        column![
+            settings_row(
+                ICON_HISTORY,
+                "Start with Windows",
+                "Launch silently in system tray at sign-in",
+                choice_pill(
+                    if state.autostart_enabled { "Enabled" } else { "Off" },
+                    state.autostart_enabled,
+                    t,
+                    Message::ToggleAutostart,
+                ),
+                t,
+            ),
+            divider_line(t.divider),
+            settings_row(
+                ICON_SHIELD,
+                "Replace Windows Win + V",
+                "Disable native Win+V history (keeps Win+; Emoji)",
+                choice_pill(
+                    if state.replace_win_v { "Enabled" } else { "Off" },
+                    state.replace_win_v,
+                    t,
+                    Message::ToggleReplaceWinV,
+                ),
+                t,
+            ),
+        ]
+        .spacing(2),
+    )
+    .padding([4, 12])
+    .width(Length::Fill)
+    .style(move |_| card_style(t.surface, t.border, 10.0));
+
     let body = column![
         text("Personalize your clipboard experience.")
             .size(12)
             .color(t.text_secondary),
+        text("WINDOWS INTEGRATION").size(10).color(t.text_muted),
+        integration_card,
         text("APPEARANCE").size(10).color(t.text_muted),
         appearance_card,
         text("CLIPBOARD & PRIVACY").size(10).color(t.text_muted),

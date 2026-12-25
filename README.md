@@ -81,20 +81,19 @@ Windows `Win + V` is simple, but basic. Electron/WebView2 clipboard managers fee
 
 ## 📦 Download & Quick Start
 
-1. Download **`glyph-v0.1.0-win64-portable.zip`** from the [Releases](https://github.com/KanzuXHorizon/glyph-clipboard/releases/latest) page.
-2. Extract it anywhere and either:
-   - Run **`glyph.exe`** directly (portable, zero installation), or
-   - Run the optional per-user installer:
-     ```powershell
-     powershell -ExecutionPolicy Bypass -File Install-GLYPH.ps1 -Autostart
-     ```
-3. Press **`Win + V`** to open GLYPH (or double-click the tray icon).
+### Option 1 — One-Click Installer (Recommended)
+1. Download **`GLYPH-Setup-v0.1.0.exe`** from the [Releases](https://github.com/KanzuXHorizon/glyph-clipboard/releases/latest) page.
+2. Double-click it (or run `GLYPH-Setup-v0.1.0.exe --silent`). It will:
+   - Install to `%LOCALAPPDATA%\Programs\GLYPH\glyph.exe` (no admin required)
+   - Enable **Start with Windows** (silent tray launch via `--background`)
+   - Disable Windows native **`Win + V`** history (while keeping **`Win + ;`** Emoji Picker enabled)
+   - Add a **Start Menu shortcut** and register in **Windows Settings → Installed Apps** for clean uninstall
+   - Start GLYPH immediately in your system tray
 
-To uninstall:
-```powershell
-powershell -ExecutionPolicy Bypass -File Uninstall-GLYPH.ps1
-# Add -RemoveData to also delete %LOCALAPPDATA%\glyph-clipboard
-```
+### Option 2 — Portable ZIP
+Download **`glyph-v0.1.0-win64-portable.zip`**, extract anywhere, and run `glyph.exe` directly (or `Install-GLYPH.ps1 -Autostart`).
+
+You can toggle **Start with Windows** and **Replace Windows Win + V** anytime inside **GLYPH Settings → Windows Integration**.
 
 ---
 
