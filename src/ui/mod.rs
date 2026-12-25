@@ -12,7 +12,7 @@ use crate::core::image_decode::{
 use crate::core::snippets::expand_snippet;
 use crate::core::transforms::apply_transform;
 use crate::platform::clipboard_write::{write_dib_to_clipboard, write_unicode_text_to_clipboard};
-use crate::platform::focus_paste::{safe_paste_to_target, TargetIdentity};
+use crate::platform::focus_paste::{restore_focus_to_target, safe_paste_to_target, TargetIdentity};
 use crate::storage::GlyphStore;
 use crate::ui::state::{
     demo_fullres_screenshot, demo_long_text, ActiveTab, DisplayItem, DragReorderState, GlyphUiState,
@@ -591,6 +591,10 @@ impl GlyphApp {
         cfg.preview_w = self.preview_geometry.2.round().max(420.0) as u32;
         cfg.preview_h = self.preview_geometry.3.round().max(320.0) as u32;
         cfg.preview_always_on_top = self.state.preview_always_on_top;
+        cfg.view_layout = match self.state.view_layout {
+            crate::ui::state::ViewLayout::List => "list".into(),
+            crate::ui::state::ViewLayout::Grid => "grid".into(),
+        };
         let _ = cfg.save_atomic(sp);
     }
 
@@ -797,6 +801,14 @@ impl GlyphApp {
                 self.state.drag = None;
                 self.persist_settings_snapshot();
                 self.show_toast(format!("Sort: {}", next.label()), false, 1600)
+            }
+            Message::ToggleViewLayout => {
+                self.state.view_layout = match self.state.view_layout {
+                    crate::ui::state::ViewLayout::List => crate::ui::state::ViewLayout::Grid,
+                    crate::ui::state::ViewLayout::Grid => crate::ui::state::ViewLayout::List,
+                };
+                self.persist_settings_snapshot();
+                Task::none()
             }
             Message::SetSortMode(mode) => {
                 self.state.set_active_sort_mode(mode);
@@ -1351,6 +1363,12 @@ impl GlyphApp {
                                 if self.focused_window == Some(hid) {
                                     self.history_window = None;
                                     self.windows.remove(&hid);
+                                    if let Some(t) = self.last_paste_target.clone() {
+                                        std::thread::spawn(move || {
+                                            std::thread::sleep(Duration::from_millis(20));
+                                            restore_focus_to_target(&t);
+                                        });
+                                    }
                                     tasks.push(window::close(hid));
                                 } else {
                                     tasks.push(window::gain_focus(hid));
@@ -1441,10 +1459,17 @@ impl GlyphApp {
                         self.full_texts.clear();
                         return window::close(fid);
                     }
-                    // In resident mode, closing HistoryPopup hides it to the tray (never exits app!).
+                    // In resident mode, closing HistoryPopup hides it to the tray (never exits app!)
+                    // and restores focus cleanly to the user's previous window.
                     if !self.is_demo && !self.bench_auto_exit {
                         self.history_window = None;
                         self.windows.remove(&fid);
+                        if let Some(t) = self.last_paste_target.clone() {
+                            std::thread::spawn(move || {
+                                std::thread::sleep(Duration::from_millis(20));
+                                restore_focus_to_target(&t);
+                            });
+                        }
                         return window::close(fid);
                     }
                     iced::exit()
@@ -1541,6 +1566,7 @@ fn map_key(key: Key, mods: Modifiers) -> Option<Message> {
             }
         }
         Key::Character("o") if mods.control() => Some(Message::TogglePreview),
+        Key::Character("g") if mods.control() => Some(Message::ToggleViewLayout),
         Key::Character("z") if mods.control() => Some(Message::UndoDelete),
         Key::Character("p") if mods.control() => Some(Message::TogglePin),
         Key::Character(",") if mods.control() => Some(Message::ToggleSettings),

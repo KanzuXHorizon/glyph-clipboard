@@ -78,6 +78,9 @@ fn main() {
                 state.tab = glyph::ui::state::ActiveTab::Pinned;
                 state.pinned_sort = glyph::ui::state::SortMode::Manual;
                 state.selected_id = Some(glyph::core::domain::ClipId(2));
+            } else if args.iter().any(|a| a == "--view-grid") {
+                state.view_layout = glyph::ui::state::ViewLayout::Grid;
+                state.selected_id = Some(glyph::core::domain::ClipId(1));
             } else if args.iter().any(|a| a == "--view-snippet-toast") {
                 state.tab = glyph::ui::state::ActiveTab::Snippets;
                 state.status = Some(glyph::ui::state::StatusNotice {
@@ -275,6 +278,11 @@ fn main() {
             glyph::ui::state::PreviewMode::SeparateWindow
         };
         state.preview_always_on_top = settings.preview_always_on_top;
+        state.view_layout = if settings.view_layout == "grid" {
+            glyph::ui::state::ViewLayout::Grid
+        } else {
+            glyph::ui::state::ViewLayout::List
+        };
 
         let start_hidden = args.iter().any(|a| a == "--background");
         let opts = glyph::ui::LaunchOptions {

@@ -79,6 +79,12 @@ impl SortMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewLayout {
+    List,
+    Grid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewMode {
     SeparateWindow,
     Embedded,
@@ -181,6 +187,7 @@ pub struct GlyphUiState {
     pub history_sort: SortMode,
     pub pinned_sort: SortMode,
     pub snippets_sort: SortMode,
+    pub view_layout: ViewLayout,
     pub preview_mode: PreviewMode,
     pub preview_always_on_top: bool,
     pub drag: Option<DragReorderState>,
@@ -227,6 +234,7 @@ impl Default for GlyphUiState {
             history_sort: SortMode::RecentlyCopied,
             pinned_sort: SortMode::Manual,
             snippets_sort: SortMode::Manual,
+            view_layout: ViewLayout::List,
             preview_mode: PreviewMode::SeparateWindow,
             preview_always_on_top: false,
             drag: None,

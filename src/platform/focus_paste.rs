@@ -191,6 +191,16 @@ pub enum PasteOutcome {
     InputRejected,
 }
 
+/// Restores focus cleanly to `expected` without injecting any keystrokes.
+/// Used when closing Win+V popup via Esc / toggle-off so typing focus returns immediately.
+pub fn restore_focus_to_target(expected: &TargetIdentity) {
+    let hwnd = HWND(expected.hwnd as *mut _);
+    if !unsafe { IsWindow(hwnd) }.as_bool() {
+        return;
+    }
+    let _ = unsafe { SetForegroundWindow(hwnd) };
+}
+
 /// Restores focus to `expected`, revalidates destination identity immediately
 /// before `SendInput`, and injects Ctrl+V only when safe.
 pub fn safe_paste_to_target(

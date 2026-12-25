@@ -37,6 +37,7 @@ pub struct GlyphSettings {
     pub preview_w: u32,
     pub preview_h: u32,
     pub preview_always_on_top: bool,
+    pub view_layout: String, // "list" | "grid"
 }
 
 impl Default for GlyphSettings {
@@ -68,6 +69,7 @@ impl Default for GlyphSettings {
             preview_w: 800,
             preview_h: 600,
             preview_always_on_top: false,
+            view_layout: "list".into(),
         }
     }
 }
@@ -98,6 +100,9 @@ impl GlyphSettings {
         }
         if !matches!(self.preview_mode.as_str(), "separate_window" | "embedded") {
             self.preview_mode = "separate_window".into();
+        }
+        if !matches!(self.view_layout.as_str(), "list" | "grid") {
+            self.view_layout = "list".into();
         }
         self.preview_w = self.preview_w.clamp(420, 3840);
         self.preview_h = self.preview_h.clamp(320, 2160);
@@ -136,7 +141,8 @@ impl GlyphSettings {
              preview_y={}\n\
              preview_w={}\n\
              preview_h={}\n\
-             preview_always_on_top={}\n",
+             preview_always_on_top={}\n\
+             view_layout={}\n",
             self.version,
             self.autostart_enabled,
             self.minimize_to_tray,
@@ -163,6 +169,7 @@ impl GlyphSettings {
             self.preview_w,
             self.preview_h,
             self.preview_always_on_top,
+            self.view_layout,
         )
     }
 
@@ -219,6 +226,7 @@ impl GlyphSettings {
                 "preview_w" => s.preview_w = v.parse().map_err(|_| "bad u32")?,
                 "preview_h" => s.preview_h = v.parse().map_err(|_| "bad u32")?,
                 "preview_always_on_top" => s.preview_always_on_top = parse_bool(v)?,
+                "view_layout" => s.view_layout = v.to_string(),
                 _ => {}
             }
         }

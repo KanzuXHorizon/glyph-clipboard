@@ -12,7 +12,9 @@ use crate::ui::icons::{
     ICON_PALETTE, ICON_PASTE, ICON_PIN, ICON_SEARCH, ICON_SETTINGS, ICON_SHIELD, ICON_SNIPPETS,
     ICON_TEXT, ICON_TRANSFORM, ICON_TRASH,
 };
-use crate::ui::state::{ActiveTab, DisplayItem, GlyphUiState, PasteMode, PreviewMode, SortMode};
+use crate::ui::state::{
+    ActiveTab, DisplayItem, GlyphUiState, PasteMode, PreviewMode, SortMode, ViewLayout,
+};
 use crate::ui::theme::{
     card_style, flat_style, parse_hex_color, DesignTokens, Density, SyntaxPalette, ThemeMode,
 };
@@ -70,6 +72,7 @@ pub enum Message {
     CopyOriginalImage(ClipId),
     SaveImageToDisk(ClipId),
     CycleSortMode,
+    ToggleViewLayout,
     SetSortMode(SortMode),
     ResetManualOrder,
     MoveItemOrder(ClipId, isize),
@@ -274,6 +277,18 @@ fn render_main_view(state: &GlyphUiState, t: DesignTokens) -> Element<'_, Messag
         .into()
     };
 
+    let layout_toggle: Element<'_, Message> = if matches!(state.tab, ActiveTab::History | ActiveTab::Pinned) {
+        let is_grid = state.view_layout == ViewLayout::Grid;
+        choice_pill(
+            if is_grid { "List" } else { "Grid" },
+            is_grid,
+            t,
+            Message::ToggleViewLayout,
+        )
+    } else {
+        Space::with_width(0).into()
+    };
+
     let section_bar = row![
         text(match state.tab {
             ActiveTab::History => "RECENT",
@@ -284,9 +299,10 @@ fn render_main_view(state: &GlyphUiState, t: DesignTokens) -> Element<'_, Messag
         .size(11)
         .color(t.text_muted),
         Space::with_width(Length::Fill),
+        layout_toggle,
         sort_controls,
     ]
-    .spacing(8)
+    .spacing(6)
     .align_y(Alignment::Center);
 
     // Strictly clip scrollable viewport so thumbnails/rows NEVER overlap the fixed footer.
@@ -586,6 +602,10 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
         return empty_state(title, sub, t);
     }
 
+    if state.view_layout == ViewLayout::Grid {
+        return render_grid_body(state, &filtered, t);
+    }
+
     let can_reorder = state.can_reorder_manually();
     let mut list = column![].spacing(state.density.row_spacing());
     if state.active_sort_mode() == SortMode::Manual && !state.query.trim().is_empty() {
@@ -664,6 +684,143 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
     }
 
     styled_scroll_id(list, HISTORY_SCROLL_ID, t)
+}
+
+fn render_grid_body<'a>(
+    state: &'a GlyphUiState,
+    filtered: &[&'a DisplayItem],
+    t: DesignTokens,
+) -> Element<'a, Message> {
+    let mut grid = column![].spacing(8);
+    let vp_top = (state.scroll_offset_y - 4.0).max(0.0);
+    let vp_bottom = state.scroll_offset_y + 360.0;
+    let mut y_cursor = 0.0f32;
+
+    for pair in filtered.chunks(2) {
+        let card_est_h = 132.0f32;
+        let allow_raster = y_cursor >= vp_top && (y_cursor + card_est_h - 12.0) <= vp_bottom;
+        let left = render_grid_card(pair[0], state.selected_id == Some(pair[0].id), allow_raster, t);
+        let right: Element<'a, Message> = if pair.len() > 1 {
+            render_grid_card(pair[1], state.selected_id == Some(pair[1].id), allow_raster, t)
+        } else {
+            Space::with_width(Length::Fill).into()
+        };
+        grid = grid.push(row![left, right].spacing(8).width(Length::Fill));
+        y_cursor += card_est_h + 8.0;
+    }
+    styled_scroll_id(grid, HISTORY_SCROLL_ID, t)
+}
+
+fn render_grid_card<'a>(
+    item: &'a DisplayItem,
+    selected: bool,
+    allow_raster_thumb: bool,
+    t: DesignTokens,
+) -> Element<'a, Message> {
+    let preview_visual: Element<'a, Message> = if item.kind == SemanticKind::Color {
+        let swatch = parse_hex_color(&item.preview).unwrap_or(t.accent);
+        container(
+            text(&item.preview)
+                .size(13)
+                .color(Color::from_rgb8(18, 22, 34)),
+        )
+        .width(Length::Fill)
+        .height(64)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Center)
+        .style(move |_| flat_style(swatch, 8.0))
+        .into()
+    } else if allow_raster_thumb {
+        if let Some((tw, th, ref rgba)) = item.thumbnail {
+            let handle = iced::widget::image::Handle::from_rgba(tw, th, rgba.clone());
+            container(
+                iced::widget::image(handle)
+                    .width(Length::Fill)
+                    .height(64)
+                    .content_fit(iced::ContentFit::Cover),
+            )
+            .width(Length::Fill)
+            .height(64)
+            .clip(true)
+            .style(move |_| flat_style(Color::TRANSPARENT, 8.0))
+            .into()
+        } else {
+            container(
+                text(truncate_display(&item.preview, 46))
+                    .size(12)
+                    .color(t.text_primary),
+            )
+            .width(Length::Fill)
+            .height(64)
+            .padding([8, 10])
+            .style(move |_| flat_style(t.surface_tile, 8.0))
+            .into()
+        }
+    } else {
+        container(render_icon(kind_icon_data(item.kind), 20.0, t.text_secondary))
+            .width(Length::Fill)
+            .height(64)
+            .align_x(iced::alignment::Horizontal::Center)
+            .align_y(iced::alignment::Vertical::Center)
+            .style(move |_| flat_style(t.surface_tile, 8.0))
+            .into()
+    };
+
+    let footer_row = row![
+        text(truncate_display(&item.source_app, 14))
+            .size(10)
+            .color(t.text_muted),
+        Space::with_width(Length::Fill),
+        icon_button(
+            ICON_EYE,
+            13.0,
+            t.text_secondary,
+            t.surface_hover,
+            Message::OpenPreviewItem(item.id),
+        ),
+        icon_button(
+            ICON_MORE,
+            13.0,
+            t.text_secondary,
+            t.surface_hover,
+            Message::OpenContextMenu(item.id),
+        ),
+    ]
+    .spacing(2)
+    .align_y(Alignment::Center);
+
+    let card_bg = if selected { t.surface_selected } else { t.surface };
+    let border_col = if selected { t.accent } else { t.border };
+
+    let mut content = column![preview_visual, footer_row].spacing(6);
+    if selected {
+        content = content.push(
+            row![
+                choice_pill("Paste", true, t, Message::PasteSelected(PasteMode::Preferred)),
+                choice_pill("Copy", false, t, Message::CopyItemInline(item.id)),
+            ]
+            .spacing(6),
+        );
+    }
+
+    button(content)
+        .on_press(Message::SelectItem(item.id))
+        .padding(8)
+        .width(Length::Fill)
+        .style(move |_, status| button::Style {
+            background: Some(Background::Color(match status {
+                button::Status::Hovered if !selected => t.surface_hover,
+                _ => card_bg,
+            })),
+            border: Border {
+                color: border_col,
+                width: 1.0,
+                radius: 10.0.into(),
+            },
+            text_color: t.text_primary,
+            ..Default::default()
+        })
+        .into()
 }
 
 fn render_item_row<'a>(
