@@ -30,8 +30,33 @@ use iced::window;
 use iced::{Element, Point, Size, Subscription, Task, Theme};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+static UI_WAKE: OnceLock<(Mutex<u64>, Condvar)> = OnceLock::new();
+
+/// Wakes the resident UI subscription thread immediately when a hotkey, tray click,
+/// or clipboard capture arrives (0.00% CPU while idle in the system tray).
+pub fn notify_ui_wake() {
+    let pair = UI_WAKE.get_or_init(|| (Mutex::new(0), Condvar::new()));
+    if let Ok(mut seq) = pair.0.lock() {
+        *seq = seq.wrapping_add(1);
+        pair.1.notify_one();
+    }
+}
+
+fn wait_for_ui_wake(last_seq: &mut u64) {
+    let pair = UI_WAKE.get_or_init(|| (Mutex::new(0), Condvar::new()));
+    if let Ok(mut seq) = pair.0.lock() {
+        while *seq == *last_seq {
+            seq = match pair.1.wait(seq) {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+        }
+        *last_seq = *seq;
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowRole {
@@ -1613,14 +1638,23 @@ impl GlyphApp {
         }
 
         if self.live_queue.is_some() || self.cmd_queue.is_some() {
-            // Fast 16ms polling while popup is open; calm 45ms when tucked in tray to save idle CPU.
-            let interval = if self.history_window.is_some() {
-                Duration::from_millis(16)
-            } else {
-                Duration::from_millis(45)
-            };
-            let live_tick = iced::time::every(interval).map(|_| Message::Noop);
-            subs.push(live_tick);
+            // Event-driven wakeup: blocks on OS Condvar at 0.00% CPU until hotkey/tray/clipboard fires.
+            let wake_sub = Subscription::run(|| {
+                iced::futures::stream::unfold(0u64, |mut last_seq| async move {
+                    let next = iced::futures::future::lazy(|_| ()).await;
+                    let _ = next;
+                    let mut seq_copy = last_seq;
+                    let res = std::thread::spawn(move || {
+                        wait_for_ui_wake(&mut seq_copy);
+                        seq_copy
+                    })
+                    .join()
+                    .unwrap_or(last_seq);
+                    last_seq = res;
+                    Some((Message::Noop, last_seq))
+                })
+            });
+            subs.push(wake_sub);
         }
 
         if self.bench_auto_exit {

@@ -180,6 +180,7 @@ fn main() {
                                     }
                                     q.push_back(item);
                                 }
+                                glyph::ui::notify_ui_wake();
                             }
                         }
                     }
@@ -209,6 +210,7 @@ fn main() {
                     if let Ok(mut q) = hk_cmd_queue.lock() {
                         q.push_back(glyph::ui::RuntimeCommand::TogglePopupFromHotkey(target));
                     }
+                    glyph::ui::notify_ui_wake();
                 }
             });
 
@@ -231,11 +233,13 @@ fn main() {
                             if let Ok(mut q) = tray_cmd_queue.lock() {
                                 q.push_back(glyph::ui::RuntimeCommand::ShowPopupFromTray);
                             }
+                            glyph::ui::notify_ui_wake();
                         }
                         glyph::platform::tray::TrayCommand::OpenSettings => {
                             if let Ok(mut q) = tray_cmd_queue.lock() {
                                 q.push_back(glyph::ui::RuntimeCommand::OpenSettings);
                             }
+                            glyph::ui::notify_ui_wake();
                         }
                         glyph::platform::tray::TrayCommand::PauseMinutes(_) => {
                             if let Ok(mut s) = tray_settings.lock() {
@@ -244,6 +248,7 @@ fn main() {
                             if let Ok(mut q) = tray_cmd_queue.lock() {
                                 q.push_back(glyph::ui::RuntimeCommand::TogglePause(true));
                             }
+                            glyph::ui::notify_ui_wake();
                         }
                         glyph::platform::tray::TrayCommand::ResumeMonitoring => {
                             if let Ok(mut s) = tray_settings.lock() {
@@ -252,11 +257,13 @@ fn main() {
                             if let Ok(mut q) = tray_cmd_queue.lock() {
                                 q.push_back(glyph::ui::RuntimeCommand::TogglePause(false));
                             }
+                            glyph::ui::notify_ui_wake();
                         }
                         glyph::platform::tray::TrayCommand::Exit => {
                             if let Ok(mut q) = tray_cmd_queue.lock() {
                                 q.push_back(glyph::ui::RuntimeCommand::ExitApp);
                             }
+                            glyph::ui::notify_ui_wake();
                             std::thread::sleep(std::time::Duration::from_millis(150));
                             std::process::exit(0);
                         }
