@@ -108,6 +108,7 @@ pub struct GlyphApp {
     // Multi-window daemon routing (single process, independent native HWNDs).
     windows: HashMap<window::Id, WindowRole>,
     history_window: Option<window::Id>,
+    history_visible: bool,
     preview_window: Option<window::Id>,
     focused_window: Option<window::Id>,
     preview_geometry: (Option<f32>, Option<f32>, f32, f32),
@@ -184,6 +185,7 @@ impl GlyphApp {
                     bench_logged: false,
                     windows: HashMap::new(),
                     history_window: None,
+                    history_visible: false,
                     preview_window: None,
                     focused_window: None,
                     preview_geometry: preview_geo,
@@ -214,6 +216,7 @@ impl GlyphApp {
                 });
                 app.windows.insert(hist_id, WindowRole::HistoryPopup);
                 app.history_window = Some(hist_id);
+                app.history_visible = true;
                 app.focused_window = Some(hist_id);
                 // Hide Win+V popup from Windows taskbar asynchronously once HWND is created.
                 let skip_tb = Task::perform(
@@ -424,13 +427,14 @@ impl GlyphApp {
         }
     }
 
+    fn hide_history_popup(&mut self, hid: window::Id) -> Task<Message> {
+        self.history_visible = false;
+        self.state.dismiss_all_menus();
+        window::change_mode(hid, window::Mode::Hidden)
+    }
+
     fn open_history_popup_task(&mut self, always_on_top: bool) -> Task<Message> {
-        if let Some(hid) = self.history_window {
-            let focus_t = window::gain_focus(hid);
-            let input_t = text_input::focus(text_input::Id::new(SEARCH_INPUT_ID));
-            return Task::batch([focus_t, input_t]);
-        }
-        // Reset stale search query on fresh Win+V summon so latest clips are immediately visible.
+        // Reset stale search query & filter on fresh Win+V summon so latest clips are immediately visible.
         if always_on_top {
             self.state.query.clear();
             self.state.type_filter = crate::ui::state::TypeFilter::All;
@@ -444,6 +448,30 @@ impl GlyphApp {
         } else {
             window::Position::Centered
         };
+
+        // Fast path: reuse warm hidden HistoryPopup HWND (opens in <5ms, avoids iced_winit close-spin bug!).
+        if let Some(hid) = self.history_window {
+            self.history_visible = true;
+            self.focused_window = Some(hid);
+            let mut batch = vec![
+                window::change_mode(hid, window::Mode::Windowed),
+                window::change_level(
+                    hid,
+                    if always_on_top {
+                        window::Level::AlwaysOnTop
+                    } else {
+                        window::Level::Normal
+                    },
+                ),
+                window::gain_focus(hid),
+                text_input::focus(text_input::Id::new(SEARCH_INPUT_ID)),
+            ];
+            if let window::Position::Specific(pt) = position {
+                batch.push(window::move_to(hid, pt));
+            }
+            return Task::batch(batch);
+        }
+
         let (hid, open_t) = window::open(window::Settings {
             size: Size::new(width, 600.0),
             position,
@@ -459,6 +487,7 @@ impl GlyphApp {
         });
         self.windows.insert(hid, WindowRole::HistoryPopup);
         self.history_window = Some(hid);
+        self.history_visible = true;
         self.focused_window = Some(hid);
         Task::batch([
             open_t.map(move |id| Message::WindowOpened(id, WindowRole::HistoryPopup)),
@@ -730,17 +759,16 @@ impl GlyphApp {
                 }
                 window::Event::Unfocused => {
                     self.state.dismiss_all_menus();
-                    // Smart auto-hide: when Win+V popup loses focus in resident mode, tuck it back to tray.
+                    // Smart auto-hide: hide Win+V popup via Mode::Hidden (never destroy -> zero CPU spin).
                     if self.history_window == Some(id)
+                        && self.history_visible
                         && !self.is_demo
                         && !self.bench_auto_exit
                         && self.state.invocation_mode == InvocationMode::HotkeyQuickPaste
                         && !self.state.show_settings
                         && self.state.drag.is_none()
                     {
-                        self.history_window = None;
-                        self.windows.remove(&id);
-                        return window::close(id);
+                        return self.hide_history_popup(id);
                     }
                     Task::none()
                 }
@@ -765,6 +793,7 @@ impl GlyphApp {
                     match role {
                         Some(WindowRole::HistoryPopup) => {
                             self.history_window = None;
+                            self.history_visible = false;
                         }
                         Some(WindowRole::PreviewWorkspace) => {
                             self.preview_window = None;
@@ -1243,9 +1272,8 @@ impl GlyphApp {
                         self.state.show_actions = false;
                         if self.state.invocation_mode == InvocationMode::HotkeyQuickPaste {
                             if let Some(target) = self.last_paste_target.clone() {
-                                let hide_task = if let Some(hid) = self.history_window.take() {
-                                    self.windows.remove(&hid);
-                                    window::close(hid)
+                                let hide_task = if let Some(hid) = self.history_window {
+                                    self.hide_history_popup(hid)
                                 } else {
                                     Task::none()
                                 };
@@ -1466,18 +1494,16 @@ impl GlyphApp {
                             self.last_paste_target = target;
                             self.state.invocation_mode = InvocationMode::HotkeyQuickPaste;
                             if let Some(hid) = self.history_window {
-                                if self.focused_window == Some(hid) {
-                                    self.history_window = None;
-                                    self.windows.remove(&hid);
+                                if self.history_visible && self.focused_window == Some(hid) {
                                     if let Some(t) = self.last_paste_target.clone() {
                                         std::thread::spawn(move || {
                                             std::thread::sleep(Duration::from_millis(20));
                                             restore_focus_to_target(&t);
                                         });
                                     }
-                                    tasks.push(window::close(hid));
+                                    tasks.push(self.hide_history_popup(hid));
                                 } else {
-                                    tasks.push(window::gain_focus(hid));
+                                    tasks.push(self.open_history_popup_task(true));
                                 }
                             } else {
                                 tasks.push(self.open_history_popup_task(true));
@@ -1565,18 +1591,16 @@ impl GlyphApp {
                         self.full_texts.clear();
                         return window::close(fid);
                     }
-                    // In resident mode, closing HistoryPopup hides it to the tray (never exits app!)
-                    // and restores focus cleanly to the user's previous window.
+                    // In resident mode, closing HistoryPopup hides it via Mode::Hidden (never exits app
+                    // and avoids iced_winit's zero-window spin!) and restores focus to previous window.
                     if !self.is_demo && !self.bench_auto_exit {
-                        self.history_window = None;
-                        self.windows.remove(&fid);
                         if let Some(t) = self.last_paste_target.clone() {
                             std::thread::spawn(move || {
                                 std::thread::sleep(Duration::from_millis(20));
                                 restore_focus_to_target(&t);
                             });
                         }
-                        return window::close(fid);
+                        return self.hide_history_popup(fid);
                     }
                     iced::exit()
                 } else if !self.is_demo && !self.bench_auto_exit {
