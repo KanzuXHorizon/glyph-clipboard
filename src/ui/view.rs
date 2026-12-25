@@ -753,21 +753,21 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
         let selected = state.selected_id == Some(item.id);
         let is_fresh = is_recent_15m(item.last_copied_at, now_ms);
         let _ = is_collapsed;
-        let row_est_h = match (selected, state.density) {
-            (true, Density::Compact) => 94.0,
-            (true, Density::Comfortable) => 104.0,
-            (false, Density::Compact) => 56.0,
-            (false, Density::Comfortable) => 64.0,
+        let pv = state.density.row_padding_v() as f32;
+        let base_row_h = pv * 2.0 + 36.0;
+        let row_est_h = if selected {
+            base_row_h + 34.0
+        } else {
+            base_row_h
         };
         // tiny-skia 0.13 rasterized `image` widgets can bleed past scrollable bounds when
         // partially clipped; check the actual thumbnail box against the measured viewport.
         let (thumb_top, thumb_bottom) = if selected {
-            (y_cursor + 6.0, y_cursor + 46.0)
+            (y_cursor + pv, y_cursor + pv + 36.0)
         } else {
-            let pad_y = (row_est_h - 36.0) * 0.5;
-            (y_cursor + pad_y, y_cursor + pad_y + 36.0)
+            (y_cursor + pv, y_cursor + pv + 36.0)
         };
-        let allow_raster_thumb = thumb_top >= vp_top && thumb_bottom <= vp_bottom;
+        let allow_raster_thumb = thumb_top >= vp_top && thumb_bottom <= (vp_bottom + 2.0);
         let just_copied = state.copied_item_id == Some(item.id);
         let is_drag_target = state
             .drag
