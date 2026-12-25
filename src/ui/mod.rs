@@ -766,6 +766,10 @@ impl GlyphApp {
             Message::WindowEvent(id, ev) => match ev {
                 window::Event::Focused => {
                     self.focused_window = Some(id);
+                    if self.history_window == Some(id) && !self.history_visible {
+                        self.history_visible = true;
+                        self.last_history_shown_at = Some(Instant::now());
+                    }
                     Task::none()
                 }
                 window::Event::Unfocused => {
@@ -1783,9 +1787,7 @@ fn apply_skip_taskbar_to_title(title: &str) {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
-        IsWindowVisible, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
-        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId,
     };
 
     struct SearchCtx {
@@ -1797,26 +1799,13 @@ fn apply_skip_taskbar_to_title(title: &str) {
         let ctx = &*(lparam.0 as *const SearchCtx);
         let mut wpid: u32 = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut wpid));
-        if wpid == ctx.pid && IsWindowVisible(hwnd).as_bool() {
+        if wpid == ctx.pid {
             let mut buf = [0u16; 128];
             let len = GetWindowTextW(hwnd, &mut buf);
             if len > 0 {
                 let text = String::from_utf16_lossy(&buf[..len as usize]);
                 if text == ctx.title {
-                    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                    let next = (ex | (WS_EX_TOOLWINDOW.0 as isize)) & !(WS_EX_APPWINDOW.0 as isize);
-                    if next != ex {
-                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
-                        let _ = SetWindowPos(
-                            hwnd,
-                            HWND::default(),
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
-                        );
-                    }
+                    apply_skip_taskbar_hwnd(hwnd);
                     return BOOL(0);
                 }
             }
@@ -1917,6 +1906,27 @@ fn primary_work_area() -> (f32, f32, f32, f32) {
     }
 }
 
+unsafe fn apply_skip_taskbar_hwnd(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    };
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    let next = (ex | (WS_EX_TOOLWINDOW.0 as isize)) & !(WS_EX_APPWINDOW.0 as isize);
+    if next != ex {
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        let _ = SetWindowPos(
+            hwnd,
+            windows::Win32::Foundation::HWND::default(),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+        );
+    }
+}
+
 /// Silently minimizes the `GLYPH` HistoryPopup HWND (`SW_SHOWMINNOACTIVE`) so it
 /// stays at 0.00% CPU in `iced_winit 0.13` without flashing or stealing focus.
 fn force_hide_title(title: &str) {
@@ -1941,6 +1951,7 @@ fn force_hide_title(title: &str) {
         let mut buf = [0u16; 128];
         let len = GetWindowTextW(hwnd, &mut buf) as usize;
         if len > 0 && String::from_utf16_lossy(&buf[..len]) == ctx.target {
+            apply_skip_taskbar_hwnd(hwnd);
             let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
         }
         BOOL(1)
@@ -1980,6 +1991,7 @@ fn force_show_and_focus_title(title: &str) {
         let mut buf = [0u16; 128];
         let len = GetWindowTextW(hwnd, &mut buf) as usize;
         if len > 0 && String::from_utf16_lossy(&buf[..len]) == ctx.target {
+            apply_skip_taskbar_hwnd(hwnd);
             let _ = ShowWindow(hwnd, SW_RESTORE);
             let _ = SetForegroundWindow(hwnd);
         }
