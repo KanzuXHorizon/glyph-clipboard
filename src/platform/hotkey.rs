@@ -184,6 +184,24 @@ pub fn set_hotkey_paused(paused: bool) {
     HOTKEY_PAUSED.store(paused, Ordering::Relaxed);
 }
 
+/// Syncs cached modifier flags with the real physical keyboard state so a lock screen,
+/// sleep/resume, or Alt+Tab can never leave `win`/`ctrl`/`shift`/`alt` stuck.
+#[inline]
+unsafe fn sync_physical_modifiers(state: &mut ModifierState) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let down = |vk: i32| (GetAsyncKeyState(vk) as u16 & 0x8000) != 0;
+    state.win = down(VK_LWIN.0 as i32) || down(VK_RWIN.0 as i32);
+    state.ctrl = down(VK_CONTROL.0 as i32)
+        || down(VK_LCONTROL.0 as i32)
+        || down(VK_RCONTROL.0 as i32);
+    state.shift = down(VK_SHIFT.0 as i32)
+        || down(VK_LSHIFT.0 as i32)
+        || down(VK_RSHIFT.0 as i32);
+    state.alt = down(VK_MENU.0 as i32)
+        || down(VK_LMENU.0 as i32)
+        || down(VK_RMENU.0 as i32);
+}
+
 unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 && !HOTKEY_PAUSED.load(Ordering::Relaxed) {
         let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -203,6 +221,10 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
                     CONSUMING_TRIGGER.store(false, Ordering::Relaxed);
                 }
                 return LRESULT(1);
+            }
+            // Re-sync modifiers right before matching a non-modifier trigger key down.
+            if is_down && kb.vkCode == chord.vk_code && (kb.flags.0 & LLKHF_INJECTED.0) == 0 {
+                sync_physical_modifiers(state);
             }
             if state.process_key_event(kb.vkCode, is_down, kb.flags.0, &chord) {
                 CONSUMING_TRIGGER.store(true, Ordering::Relaxed);

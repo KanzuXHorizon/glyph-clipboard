@@ -8,6 +8,9 @@ pub const RUN_KEY_PATH: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\
 pub const RUN_VALUE_NAME: &str = "GLYPH";
 pub const CLIPBOARD_KEY_PATH: &str = r"HKCU\Software\Microsoft\Clipboard";
 pub const CLIPBOARD_HISTORY_VALUE: &str = "EnableClipboardHistory";
+pub const EXPLORER_ADVANCED_KEY_PATH: &str =
+    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+pub const DISABLED_HOTKEYS_VALUE: &str = "DisabledHotkeys";
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -68,6 +71,68 @@ pub fn set_autostart_enabled(enabled: bool, exe_path: &Path) -> Result<(), Strin
     Ok(())
 }
 
+/// Pure helper: adds `ch` (uppercased) to a `DisabledHotkeys` string without duplicates
+/// and preserving all other user-configured letters.
+pub fn merge_disabled_hotkey(existing: &str, ch: char) -> String {
+    let target = ch.to_ascii_uppercase();
+    let mut out = String::with_capacity(existing.len() + 1);
+    let mut found = false;
+    for c in existing.chars() {
+        let up = c.to_ascii_uppercase();
+        if !up.is_ascii_alphanumeric() {
+            continue;
+        }
+        if up == target {
+            found = true;
+        }
+        if !out.contains(up) {
+            out.push(up);
+        }
+    }
+    if !found {
+        out.push(target);
+    }
+    out
+}
+
+/// Pure helper: removes `ch` (case-insensitive) from a `DisabledHotkeys` string while
+/// preserving all other user-configured letters.
+pub fn remove_disabled_hotkey(existing: &str, ch: char) -> String {
+    let target = ch.to_ascii_uppercase();
+    existing
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() && c.to_ascii_uppercase() != target)
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+fn read_disabled_hotkeys_raw() -> String {
+    let Ok(out) = run_reg(&[
+        "query",
+        EXPLORER_ADVANCED_KEY_PATH,
+        "/v",
+        DISABLED_HOTKEYS_VALUE,
+    ]) else {
+        return String::new();
+    };
+    for line in out.lines() {
+        if line.contains(DISABLED_HOTKEYS_VALUE) && line.contains("REG_SZ") {
+            if let Some(idx) = line.find("REG_SZ") {
+                return line[idx + "REG_SZ".len()..].trim().to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+/// Returns `true` when `Explorer\Advanced\DisabledHotkeys` includes `'V'`.
+/// Note: only unregisters `Win + V` in `explorer.exe`; `Win + ;` Emoji Picker is unaffected.
+pub fn is_win_v_hotkey_disabled() -> bool {
+    read_disabled_hotkeys_raw()
+        .chars()
+        .any(|c| c.to_ascii_uppercase() == 'V')
+}
+
 /// Returns `true` when Windows native `Win+V` Clipboard History is disabled (`EnableClipboardHistory == 0`).
 /// Note: `Win + ;` Emoji Picker is a separate Windows feature and remains enabled.
 pub fn is_windows_win_v_disabled() -> bool {
@@ -77,8 +142,10 @@ pub fn is_windows_win_v_disabled() -> bool {
     }
 }
 
-/// Toggles Windows native `Win+V` Clipboard History (`0` = replaced by GLYPH, `1` = Windows native).
-/// Leaves `Win + ;` Emoji Picker completely untouched.
+/// Toggles Windows native `Win+V` replacement cleanly:
+/// - `EnableClipboardHistory = 0` (stops native clipboard history service)
+/// - `Explorer\Advanced\DisabledHotkeys` += `'V'` (prevents the "Let's get started" Win+V UI)
+/// Leaves `Win + ;` Emoji Picker and all other Windows shortcuts completely untouched.
 pub fn set_replace_windows_win_v(replace: bool) -> Result<(), String> {
     let val = if replace { "0" } else { "1" };
     run_reg(&[
@@ -92,5 +159,51 @@ pub fn set_replace_windows_win_v(replace: bool) -> Result<(), String> {
         val,
         "/f",
     ])?;
+
+    let current = read_disabled_hotkeys_raw();
+    let updated = if replace {
+        merge_disabled_hotkey(&current, 'V')
+    } else {
+        remove_disabled_hotkey(&current, 'V')
+    };
+    if updated.is_empty() {
+        let _ = run_reg(&[
+            "delete",
+            EXPLORER_ADVANCED_KEY_PATH,
+            "/v",
+            DISABLED_HOTKEYS_VALUE,
+            "/f",
+        ]);
+    } else {
+        run_reg(&[
+            "add",
+            EXPLORER_ADVANCED_KEY_PATH,
+            "/v",
+            DISABLED_HOTKEYS_VALUE,
+            "/t",
+            "REG_SZ",
+            "/d",
+            &updated,
+            "/f",
+        ])?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_hotkeys_merge_and_remove_preserves_other_keys() {
+        assert_eq!(merge_disabled_hotkey("", 'v'), "V");
+        assert_eq!(merge_disabled_hotkey("S", 'V'), "SV");
+        assert_eq!(merge_disabled_hotkey("SV", 'v'), "SV");
+        assert_eq!(merge_disabled_hotkey("vs", 'V'), "VS");
+
+        assert_eq!(remove_disabled_hotkey("V", 'V'), "");
+        assert_eq!(remove_disabled_hotkey("SV", 'v'), "S");
+        assert_eq!(remove_disabled_hotkey("SVX", 'V'), "SX");
+        assert_eq!(remove_disabled_hotkey("", 'V'), "");
+    }
 }
