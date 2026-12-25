@@ -79,6 +79,57 @@ impl SortMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypeFilter {
+    All,
+    Text,
+    Images,
+    Links,
+    Code,
+}
+
+impl TypeFilter {
+    pub fn matches(self, kind: SemanticKind) -> bool {
+        match self {
+            TypeFilter::All => true,
+            TypeFilter::Text => matches!(kind, SemanticKind::PlainText | SemanticKind::Unknown | SemanticKind::Path | SemanticKind::Files | SemanticKind::Color),
+            TypeFilter::Images => kind == SemanticKind::Image,
+            TypeFilter::Links => matches!(kind, SemanticKind::Url | SemanticKind::Email),
+            TypeFilter::Code => matches!(kind, SemanticKind::Code | SemanticKind::Json),
+        }
+    }
+}
+
+/// Formats a millisecond Unix timestamp into a crisp human-readable relative label.
+pub fn format_relative_time(ts_ms: i64, now_ms: i64) -> String {
+    let diff_s = (now_ms - ts_ms).max(0) / 1000;
+    if diff_s < 60 {
+        "Just now".into()
+    } else if diff_s < 3600 {
+        format!("{}m ago", diff_s / 60)
+    } else if diff_s < 86_400 {
+        format!("{}h ago", diff_s / 3600)
+    } else if diff_s < 172_800 {
+        "Yesterday".into()
+    } else {
+        format!("{}d ago", diff_s / 86_400)
+    }
+}
+
+/// Returns the timeline bucket label for grouping History items cleanly by day.
+pub fn timeline_bucket(ts_ms: i64, now_ms: i64) -> &'static str {
+    let diff_s = (now_ms - ts_ms).max(0) / 1000;
+    if diff_s < 86_400 {
+        "TODAY"
+    } else if diff_s < 172_800 {
+        "YESTERDAY"
+    } else if diff_s < 7 * 86_400 {
+        "THIS WEEK"
+    } else {
+        "EARLIER"
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewLayout {
     List,
     Grid,
@@ -188,6 +239,7 @@ pub struct GlyphUiState {
     pub pinned_sort: SortMode,
     pub snippets_sort: SortMode,
     pub view_layout: ViewLayout,
+    pub type_filter: TypeFilter,
     pub preview_mode: PreviewMode,
     pub preview_always_on_top: bool,
     pub drag: Option<DragReorderState>,
@@ -235,6 +287,7 @@ impl Default for GlyphUiState {
             pinned_sort: SortMode::Manual,
             snippets_sort: SortMode::Manual,
             view_layout: ViewLayout::List,
+            type_filter: TypeFilter::All,
             preview_mode: PreviewMode::SeparateWindow,
             preview_always_on_top: false,
             drag: None,
@@ -305,6 +358,35 @@ impl GlyphUiState {
         self.query.trim().is_empty() && self.active_sort_mode() == SortMode::Manual
     }
 
+    pub fn type_filter_counts(&self) -> (usize, usize, usize, usize, usize) {
+        let mut all = 0usize;
+        let mut text = 0usize;
+        let mut images = 0usize;
+        let mut links = 0usize;
+        let mut code = 0usize;
+        for item in &self.items {
+            match self.tab {
+                ActiveTab::History => {}
+                ActiveTab::Pinned if item.pinned => {}
+                _ => continue,
+            }
+            all += 1;
+            if TypeFilter::Text.matches(item.kind) {
+                text += 1;
+            }
+            if TypeFilter::Images.matches(item.kind) {
+                images += 1;
+            }
+            if TypeFilter::Links.matches(item.kind) {
+                links += 1;
+            }
+            if TypeFilter::Code.matches(item.kind) {
+                code += 1;
+            }
+        }
+        (all, text, images, links, code)
+    }
+
     pub fn filtered_items(&self) -> Vec<&DisplayItem> {
         let q = SearchQuery::parse(&self.query);
         let mut out: Vec<&DisplayItem> = self
@@ -316,6 +398,7 @@ impl GlyphUiState {
                 ActiveTab::Snippets => false,
                 ActiveTab::Vault => false, // strictly separated from normal History items
             })
+            .filter(|item| self.type_filter.matches(item.kind))
             .filter(|item| {
                 if let Some(ft) = q.filter_type {
                     if item.kind != ft {

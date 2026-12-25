@@ -13,7 +13,8 @@ use crate::ui::icons::{
     ICON_TEXT, ICON_TRANSFORM, ICON_TRASH,
 };
 use crate::ui::state::{
-    ActiveTab, DisplayItem, GlyphUiState, PasteMode, PreviewMode, SortMode, ViewLayout,
+    timeline_bucket, ActiveTab, DisplayItem, GlyphUiState, PasteMode, PreviewMode, SortMode,
+    TypeFilter, ViewLayout,
 };
 use crate::ui::theme::{
     card_style, flat_style, parse_hex_color, DesignTokens, Density, SyntaxPalette, ThemeMode,
@@ -74,6 +75,7 @@ pub enum Message {
     SaveImageToDisk(ClipId),
     CycleSortMode,
     ToggleViewLayout,
+    SetTypeFilter(TypeFilter),
     SetSortMode(SortMode),
     ResetManualOrder,
     MoveItemOrder(ClipId, isize),
@@ -290,6 +292,26 @@ fn render_main_view(state: &GlyphUiState, t: DesignTokens) -> Element<'_, Messag
         Space::with_width(0).into()
     };
 
+    let filter_chips: Element<'_, Message> = if matches!(state.tab, ActiveTab::History | ActiveTab::Pinned) {
+        let (n_all, n_txt, n_img, n_lnk, n_code) = state.type_filter_counts();
+        let chip = |label: String, target: TypeFilter| {
+            let active = state.type_filter == target;
+            choice_pill_owned(label, active, t, Message::SetTypeFilter(target))
+        };
+        row![
+            chip(format!("All {n_all}"), TypeFilter::All),
+            chip(format!("Text {n_txt}"), TypeFilter::Text),
+            chip(format!("Images {n_img}"), TypeFilter::Images),
+            chip(format!("Links {n_lnk}"), TypeFilter::Links),
+            chip(format!("Code {n_code}"), TypeFilter::Code),
+        ]
+        .spacing(5)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        Space::with_height(0).into()
+    };
+
     let section_bar = row![
         text(match state.tab {
             ActiveTab::History => "RECENT",
@@ -351,7 +373,7 @@ fn render_main_view(state: &GlyphUiState, t: DesignTokens) -> Element<'_, Messag
 
     column![
         top,
-        Space::with_height(2),
+        filter_chips,
         section_bar,
         new_banner,
         list_area,
@@ -634,9 +656,55 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
     let row_gap = state.density.row_spacing();
     // Allow row 0 (y_cursor == 0.0) to render its real rounded thumbnail when scrolled to the top!
     let vp_top = (state.scroll_offset_y - 4.0).max(0.0);
-    // Conservative visible scroll height inside the 600px HistoryPopup (header+search+tabs+section+footer ~235px).
-    let vp_bottom = state.scroll_offset_y + 350.0;
+    // Conservative visible scroll height inside the 600px HistoryPopup.
+    let vp_bottom = state.scroll_offset_y + 320.0;
+    let show_timeline = state.tab == ActiveTab::History
+        && matches!(
+            state.active_sort_mode(),
+            SortMode::RecentlyCopied | SortMode::RecentlyUsed | SortMode::OldestFirst
+        );
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let mut last_bucket: Option<&'static str> = None;
+
     for (idx, item) in filtered.iter().enumerate() {
+        if show_timeline {
+            let ts = match state.active_sort_mode() {
+                SortMode::RecentlyUsed => item.last_used_at,
+                SortMode::OldestFirst => item.created_at,
+                _ => item.last_copied_at,
+            };
+            let bucket = timeline_bucket(ts, now_ms);
+            if last_bucket != Some(bucket) {
+                if last_bucket.is_some() {
+                    list = list.push(Space::with_height(4));
+                    y_cursor += 4.0 + row_gap;
+                }
+                let bcount = filtered
+                    .iter()
+                    .filter(|it| {
+                        let its = match state.active_sort_mode() {
+                            SortMode::RecentlyUsed => it.last_used_at,
+                            SortMode::OldestFirst => it.created_at,
+                            _ => it.last_copied_at,
+                        };
+                        timeline_bucket(its, now_ms) == bucket
+                    })
+                    .count();
+                list = list.push(
+                    container(
+                        row![
+                            text(bucket).size(10).color(t.accent),
+                            text(format!("· {bcount}")).size(10).color(t.text_muted),
+                        ]
+                        .spacing(5)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([2, 6]),
+                );
+                y_cursor += 20.0 + row_gap;
+                last_bucket = Some(bucket);
+            }
+        }
         let selected = state.selected_id == Some(item.id);
         let row_est_h = match (selected, state.density) {
             (true, Density::Compact) => 94.0,
@@ -2221,8 +2289,9 @@ pub fn render_preview_workspace<'a>(
         .and_then(|tab| state.items.iter().find(|it| it.id == tab.clip_id))
         .or_else(|| state.selected_item());
 
-    // Top tab strip with content-type icons, tab counter, and always-on-top toggle.
-    let mut tab_row = row![].spacing(6).align_y(Alignment::Center);
+    // Vertical left tab sidebar: eliminates horizontal overflow/wrap and keeps
+    // "Pin on top" legible at any window width.
+    let mut tab_col = column![].spacing(5).width(Length::Fill);
     for (i, pt) in state.preview_tabs.iter().enumerate() {
         let active = i == state.active_preview_tab;
         let item_ref = state.items.iter().find(|it| it.id == pt.clip_id);
@@ -2235,27 +2304,42 @@ pub fn render_preview_workspace<'a>(
                 SemanticKind::Code => detect_language(&it.preview).label().to_string(),
                 SemanticKind::Json => "JSON".into(),
                 SemanticKind::Color => it.preview.clone(),
-                _ => truncate_display(&it.preview, 18),
+                _ => truncate_display(&it.preview, 22),
             })
             .unwrap_or_else(|| "Deleted".into());
         let fg = if active { t.text_primary } else { t.text_muted };
-        let bg = if active { t.surface_selected } else { t.surface_alt };
-        tab_row = tab_row.push(
+        let bg = if active { t.surface_selected } else { t.surface };
+        tab_col = tab_col.push(
             container(
                 row![
                     button(
                         row![
                             render_icon(tab_icon, 12.0, if active { t.accent } else { fg }),
-                            text(label).size(12).color(fg),
+                            text(label)
+                                .size(12)
+                                .color(fg)
+                                .wrapping(text::Wrapping::None),
                         ]
-                        .spacing(6)
-                        .align_y(Alignment::Center),
+                        .spacing(7)
+                        .align_y(Alignment::Center)
+                        .width(Length::Fill),
                     )
                     .on_press(Message::SwitchPreviewTab(i))
-                    .padding([5, 10])
-                    .style(move |_, _| button::Style {
-                        background: None,
+                    .padding([6, 8])
+                    .width(Length::Fill)
+                    .clip(true)
+                    .style(move |_, status| button::Style {
+                        background: match status {
+                            button::Status::Hovered if !active => {
+                                Some(Background::Color(t.surface_hover))
+                            }
+                            _ => None,
+                        },
                         text_color: fg,
+                        border: Border {
+                            radius: 6.0.into(),
+                            ..Default::default()
+                        },
                         ..Default::default()
                     }),
                     icon_button(
@@ -2266,24 +2350,83 @@ pub fn render_preview_workspace<'a>(
                         Message::ClosePreviewTab(i),
                     ),
                 ]
+                .spacing(2)
                 .align_y(Alignment::Center),
             )
-            .padding([1, 4])
+            .padding([2, 3])
+            .width(Length::Fill)
             .style(move |_| card_style(bg, if active { t.accent } else { t.border }, 8.0)),
         );
     }
-    tab_row = tab_row.push(Space::with_width(Length::Fill));
-    tab_row = tab_row.push(
-        text(format!("{}/{}", state.preview_tabs.len(), crate::ui::state::MAX_PREVIEW_TABS))
+
+    let pin_label = if state.preview_always_on_top {
+        "Pinned on top"
+    } else {
+        "Pin on top"
+    };
+    let pin_bg = if state.preview_always_on_top {
+        t.accent_soft
+    } else {
+        t.surface
+    };
+    let pin_fg = if state.preview_always_on_top {
+        t.accent
+    } else {
+        t.text_secondary
+    };
+    let pin_active = state.preview_always_on_top;
+    let pin_btn = button(
+        text(pin_label)
             .size(11)
-            .color(t.text_muted),
-    );
-    tab_row = tab_row.push(choice_pill(
-        if state.preview_always_on_top { "Pinned on top" } else { "Pin on top" },
-        state.preview_always_on_top,
-        t,
-        Message::TogglePreviewAlwaysOnTop,
-    ));
+            .color(pin_fg)
+            .wrapping(text::Wrapping::None),
+    )
+    .on_press(Message::TogglePreviewAlwaysOnTop)
+    .padding([6, 10])
+    .width(Length::Fill)
+    .style(move |_, status| button::Style {
+        background: Some(Background::Color(match status {
+            button::Status::Hovered if !pin_active => t.surface_hover,
+            _ => pin_bg,
+        })),
+        border: Border {
+            color: if pin_active { t.accent } else { t.border },
+            width: 1.0,
+            radius: 7.0.into(),
+        },
+        text_color: pin_fg,
+        ..Default::default()
+    });
+
+    let tab_sidebar = container(
+        column![
+            row![
+                text("TABS")
+                    .size(10)
+                    .color(t.text_muted)
+                    .wrapping(text::Wrapping::None),
+                Space::with_width(Length::Fill),
+                text(format!(
+                    "{}/{}",
+                    state.preview_tabs.len(),
+                    crate::ui::state::MAX_PREVIEW_TABS
+                ))
+                .size(11)
+                .color(t.text_muted)
+                .wrapping(text::Wrapping::None),
+            ]
+            .padding([2, 4])
+            .align_y(Alignment::Center),
+            scrollable(tab_col).height(Length::Fill),
+            pin_btn,
+        ]
+        .spacing(8)
+        .height(Length::Fill),
+    )
+    .width(Length::Fixed(208.0))
+    .height(Length::Fill)
+    .padding(8)
+    .style(move |_| card_style(t.surface_alt, t.border, 10.0));
 
     let body: Element<'a, Message> = match active_item {
         None => empty_state(
@@ -2444,12 +2587,19 @@ pub fn render_preview_workspace<'a>(
         }
     };
 
-    container(column![tab_row, body].spacing(12).height(Length::Fill))
-        .padding([14, 18])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| flat_style(t.window_bg, 0.0))
-        .into()
+    container(
+        row![
+            tab_sidebar,
+            container(body).width(Length::Fill).height(Length::Fill),
+        ]
+        .spacing(12)
+        .height(Length::Fill),
+    )
+    .padding([14, 16])
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| flat_style(t.window_bg, 0.0))
+    .into()
 }
 
 fn choice_pill_owned<'a>(
@@ -2460,7 +2610,7 @@ fn choice_pill_owned<'a>(
 ) -> Element<'a, Message> {
     let bg = if active { t.accent_soft } else { t.surface_alt };
     let fg = if active { t.accent } else { t.text_secondary };
-    button(text(label).size(11).color(fg))
+    button(text(label).size(11).color(fg).wrapping(text::Wrapping::None))
         .on_press(msg)
         .padding([4, 9])
         .style(move |_, status| button::Style {
@@ -2487,7 +2637,7 @@ fn choice_pill<'a>(
 ) -> Element<'a, Message> {
     let bg = if active { t.accent_soft } else { t.surface_alt };
     let fg = if active { t.accent } else { t.text_secondary };
-    button(text(label).size(11).color(fg))
+    button(text(label).size(11).color(fg).wrapping(text::Wrapping::None))
         .on_press(msg)
         .padding([4, 9])
         .style(move |_, status| button::Style {

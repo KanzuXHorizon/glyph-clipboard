@@ -297,7 +297,10 @@ impl GlyphApp {
             preview,
             detail,
             source_app: meta.source_exe.unwrap_or_else(|| "Unknown".into()),
-            relative_time: "Saved".into(),
+            relative_time: crate::ui::state::format_relative_time(
+                meta.last_copied_at,
+                chrono::Utc::now().timestamp_millis(),
+            ),
             copy_count: meta.copy_count,
             paste_attempt_count: 0,
             byte_len: meta.primary_byte_len,
@@ -405,6 +408,7 @@ impl GlyphApp {
         // Reset stale search query on fresh Win+V summon so latest clips are immediately visible.
         if always_on_top {
             self.state.query.clear();
+            self.state.type_filter = crate::ui::state::TypeFilter::All;
             self.state.tab = ActiveTab::History;
             self.state.pending_new_items = 0;
             self.state.stabilize_selection();
@@ -900,6 +904,12 @@ impl GlyphApp {
                     crate::ui::state::ViewLayout::Grid => crate::ui::state::ViewLayout::List,
                 };
                 self.persist_settings_snapshot();
+                Task::none()
+            }
+            Message::SetTypeFilter(tf) => {
+                self.state.type_filter = tf;
+                self.state.drag = None;
+                self.state.stabilize_selection();
                 Task::none()
             }
             Message::SetSortMode(mode) => {
