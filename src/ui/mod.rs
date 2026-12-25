@@ -482,6 +482,60 @@ impl GlyphApp {
         Task::batch([win_task, load_task])
     }
 
+    fn copy_item_to_clipboard(&self, id: ClipId) -> Result<String, String> {
+        let item = self.state.items.iter().find(|i| i.id == id);
+        if let Some(ref store) = self.store {
+            if let Ok(Some(meta)) = store.get_item_meta(id) {
+                // Images MUST write real CF_DIB bytes — never the "Screenshot · W × H" label!
+                if let Some(img_var) = meta
+                    .formats
+                    .iter()
+                    .find(|f| f.kind == FormatKind::ImagePng)
+                {
+                    let dib_bytes = store
+                        .read_variant_plaintext(id, img_var)
+                        .map_err(|e| format!("Failed to read image: {e}"))?;
+                    write_dib_to_clipboard(&dib_bytes)?;
+                    return Ok("Image copied".into());
+                }
+                if let Some(u) = meta
+                    .formats
+                    .iter()
+                    .find(|f| f.kind == FormatKind::UnicodeText)
+                {
+                    let text = store
+                        .read_variant_plaintext(id, u)
+                        .ok()
+                        .and_then(|b| String::from_utf8(b).ok())
+                        .ok_or_else(|| "Failed to decode text".to_string())?;
+                    write_unicode_text_to_clipboard(&text)?;
+                    return Ok(item
+                        .map(|i| safe_copy_notification_label(i.kind, &text))
+                        .unwrap_or_else(|| "Copied · Ctrl+V to paste".into()));
+                }
+            }
+        }
+        if let Some(it) = item {
+            if it.kind == SemanticKind::Image {
+                if let Some(full) = self.full_images.get(&id) {
+                    let dib = encode_rgba_to_dib(full);
+                    write_dib_to_clipboard(&dib)?;
+                    return Ok("Image copied".into());
+                }
+                if self.is_demo {
+                    let full = demo_fullres_screenshot(960, 540);
+                    let dib = encode_rgba_to_dib(&full);
+                    write_dib_to_clipboard(&dib)?;
+                    return Ok("Image copied".into());
+                }
+                return Err("Image payload unavailable".into());
+            }
+            write_unicode_text_to_clipboard(&it.preview)?;
+            return Ok(safe_copy_notification_label(it.kind, &it.preview));
+        }
+        Err("No item selected".into())
+    }
+
     fn fit_preview_window_to_image(&self, pid: window::Id, img_w: u32, img_h: u32) -> Task<Message> {
         let work = primary_work_area();
         let target = compute_image_fit_window_size(img_w, img_h, work.2, work.3);
@@ -972,19 +1026,13 @@ impl GlyphApp {
             }
             Message::CopyItemInline(id) => {
                 self.state.selected_id = Some(id);
-                if let Some(item) = self.state.selected_item().cloned() {
-                    match write_unicode_text_to_clipboard(&item.preview) {
-                        Ok(_) => {
-                            self.state.copied_item_id = Some(id);
-                            let label = safe_copy_notification_label(item.kind, &item.preview);
-                            return self.show_toast(label, false, 2000);
-                        }
-                        Err(e) => {
-                            return self.show_toast(format!("Couldn't copy item: {e}"), true, 5000);
-                        }
+                match self.copy_item_to_clipboard(id) {
+                    Ok(label) => {
+                        self.state.copied_item_id = Some(id);
+                        self.show_toast(label, false, 2000)
                     }
+                    Err(e) => self.show_toast(format!("Couldn't copy item: {e}"), true, 5000),
                 }
-                Task::none()
             }
             Message::CopyTextExact(text, label) => match write_unicode_text_to_clipboard(&text) {
                 Ok(_) => self.show_toast(label, false, 2000),
@@ -1131,66 +1179,45 @@ impl GlyphApp {
                 Task::none()
             }
             Message::PasteSelected(mode) => {
-                let mut copied_text = None;
-                if let (Some(store), Some(id)) = (&mut self.store, self.state.selected_id) {
+                let Some(id) = self.state.selected_id else {
+                    self.state.show_actions = false;
+                    return self.show_toast("No item selected", true, 3000);
+                };
+                if let Some(store) = &mut self.store {
                     let now = chrono::Utc::now().timestamp_millis();
                     let _ = store.mark_used(id, now);
                     let _ = store.mark_clip_used(id, now);
-                    if let Ok(Some(meta)) = store.get_item_meta(id) {
-                        if let Some(u) = meta
-                            .formats
-                            .iter()
-                            .find(|f| f.kind == FormatKind::UnicodeText)
-                        {
-                            copied_text = store
-                                .read_variant_plaintext(id, u)
-                                .ok()
-                                .and_then(|b| String::from_utf8(b).ok());
-                        }
-                    }
                 }
-                if copied_text.is_none() {
-                    copied_text = self.state.selected_item().map(|i| i.preview.clone());
-                }
-                if let Some(text) = copied_text {
-                    match write_unicode_text_to_clipboard(&text) {
-                        Ok(_) => {
-                            let label = match mode {
-                                PasteMode::Preferred => {
-                                    self.state
-                                        .selected_item()
-                                        .map(|i| safe_copy_notification_label(i.kind, &i.preview))
-                                        .unwrap_or_else(|| "Copied · Ctrl+V to paste".into())
-                                }
-                                PasteMode::PlainText => "Copied plain text".into(),
-                                PasteMode::CopyOnly => "Copied to clipboard".into(),
-                            };
-                            self.state.show_actions = false;
-                            if self.state.invocation_mode == InvocationMode::HotkeyQuickPaste {
-                                if let Some(target) = self.last_paste_target.clone() {
-                                    let hide_task = if let Some(hid) = self.history_window.take() {
-                                        self.windows.remove(&hid);
-                                        window::close(hid)
-                                    } else {
-                                        Task::none()
-                                    };
-                                    std::thread::spawn(move || {
-                                        std::thread::sleep(Duration::from_millis(45));
-                                        let _ = safe_paste_to_target(&target, false, false);
-                                    });
-                                    return hide_task;
-                                }
+                match self.copy_item_to_clipboard(id) {
+                    Ok(default_label) => {
+                        let label = match mode {
+                            PasteMode::Preferred => default_label,
+                            PasteMode::PlainText => "Copied plain text".into(),
+                            PasteMode::CopyOnly => "Copied to clipboard".into(),
+                        };
+                        self.state.show_actions = false;
+                        if self.state.invocation_mode == InvocationMode::HotkeyQuickPaste {
+                            if let Some(target) = self.last_paste_target.clone() {
+                                let hide_task = if let Some(hid) = self.history_window.take() {
+                                    self.windows.remove(&hid);
+                                    window::close(hid)
+                                } else {
+                                    Task::none()
+                                };
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(Duration::from_millis(45));
+                                    let _ = safe_paste_to_target(&target, false, false);
+                                });
+                                return hide_task;
                             }
-                            return self.show_toast(label, false, 2000);
                         }
-                        Err(e) => {
-                            self.state.show_actions = false;
-                            return self.show_toast(format!("Clipboard error: {e}"), true, 4500);
-                        }
+                        self.show_toast(label, false, 2000)
+                    }
+                    Err(e) => {
+                        self.state.show_actions = false;
+                        self.show_toast(format!("Clipboard error: {e}"), true, 4500)
                     }
                 }
-                self.state.show_actions = false;
-                self.show_toast("No item selected", true, 3000)
             }
             Message::TogglePin => {
                 if let Some((id, pinned)) = self.state.toggle_pin_selected() {
