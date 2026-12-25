@@ -609,9 +609,10 @@ fn render_body<'a>(state: &'a GlyphUiState, t: DesignTokens) -> Element<'a, Mess
     }
     let mut y_cursor = 0.0f32;
     let row_gap = state.density.row_spacing();
-    let vp_top = state.scroll_offset_y + 2.0;
+    // Allow row 0 (y_cursor == 0.0) to render its real rounded thumbnail when scrolled to the top!
+    let vp_top = (state.scroll_offset_y - 4.0).max(0.0);
     // Conservative visible scroll height inside the 600px HistoryPopup (header+search+tabs+section+footer ~235px).
-    let vp_bottom = state.scroll_offset_y + 345.0;
+    let vp_bottom = state.scroll_offset_y + 350.0;
     for (idx, item) in filtered.iter().enumerate() {
         let selected = state.selected_id == Some(item.id);
         let row_est_h = match (selected, state.density) {

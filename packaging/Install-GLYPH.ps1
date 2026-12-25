@@ -37,6 +37,20 @@ if ($Autostart) {
     Write-Host "Autostart NOT enabled (pass -Autostart to start GLYPH at Windows sign-in)."
 }
 
+# Disable Windows native Win+V Clipboard History (Win+; Emoji Picker remains enabled).
+$cbKey = "HKCU:\Software\Microsoft\Clipboard"
+if (-not (Test-Path $cbKey)) {
+    New-Item -Path $cbKey -Force | Out-Null
+}
+$dataDir = Join-Path $env:LOCALAPPDATA "glyph-clipboard"
+New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+$backupFile = Join-Path $dataDir "clipboard_takeover_backup.txt"
+if (-not (Test-Path $backupFile)) {
+    $prev = (Get-ItemProperty -Path $cbKey -Name "EnableClipboardHistory" -ErrorAction SilentlyContinue).EnableClipboardHistory
+    if ($null -eq $prev) { "ABSENT" | Set-Content $backupFile } else { "$prev" | Set-Content $backupFile }
+}
+Set-ItemProperty -Path $cbKey -Name "EnableClipboardHistory" -Value 0 -Type DWord
+
 Write-Host "Installed GLYPH to: $dstExe"
 Write-Host "Start Menu shortcut: $shortcutPath"
-Write-Host "Note: Windows Clipboard History registry setting (EnableClipboardHistory) was NOT modified."
+Write-Host "Windows native Win+V Clipboard History disabled (Win+; Emoji Picker stays enabled)."

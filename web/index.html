@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GLYPH — Your clipboard, refined.</title>
+  <meta name="description" content="Native Rust Windows clipboard manager replacing Win+V. ~12 MiB RAM, instant popup, AES-256-GCM encryption, detached preview workspace, zero WebView2 or Electron." />
+  <link rel="icon" type="image/svg+xml" href="/assets/glyph_logo.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+
+  <header class="nav">
+    <div class="container nav-inner">
+      <a href="#" class="brand">
+        <img src="/assets/glyph_logo.svg" alt="GLYPH" />
+        <span>GLYPH</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#showcase">Showcase</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#features">Features</a>
+        <a href="#shortcuts">Shortcuts</a>
+        <a href="https://github.com/KanzuXHorizon/glyph-clipboard" target="_blank" rel="noreferrer">GitHub</a>
+      </nav>
+      <div class="nav-cta">
+        <a class="btn btn-primary btn-sm" href="https://github.com/KanzuXHorizon/glyph-clipboard/releases/latest">Download v0.1.0</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="container hero">
+      <div>
+        <div class="pill"><span class="pill-dot"></span>v0.1.0 · Native Rust · Windows 10/11</div>
+        <h1><span class="grad">Your clipboard,<br/>refined.</span></h1>
+        <p class="hero-sub">
+          Replace Windows <strong>Win + V</strong> with a blazing-fast native Rust utility.
+          <strong>~12 MiB RAM</strong>, AES-256-GCM encrypted local history, smart deduplication,
+          and a detached multi-tab Preview Workspace. Zero Electron. Zero WebView2.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/KanzuXHorizon/glyph-clipboard/releases/download/v0.1.0/glyph-v0.1.0-win64-portable.zip">
+            Download Portable ZIP (4.15 MiB)
+          </a>
+          <a class="btn btn-ghost" href="https://github.com/KanzuXHorizon/glyph-clipboard" target="_blank" rel="noreferrer">
+            View Source on GitHub
+          </a>
+        </div>
+        <div class="install-box">
+          <code id="installCmd">irm https://github.com/KanzuXHorizon/glyph-clipboard/releases/download/v0.1.0/glyph.exe -OutFile glyph.exe; .\glyph.exe</code>
+          <button class="copy-cmd" id="copyBtn" type="button">Copy</button>
+        </div>
+        <div class="hero-meta">
+          <span>MIT License</span>
+          <span>100% Offline</span>
+          <span>No Console Window</span>
+          <span>Win + ; Emoji Preserved</span>
+        </div>
+      </div>
+
+      <div class="sim-shell" aria-label="Interactive GLYPH simulator">
+        <div class="sim-head">
+          <div class="sim-brand">
+            <img src="/assets/glyph_logo.svg" alt="" />
+            <span>Glyph</span>
+          </div>
+          <span class="sim-hint">Interactive Demo · Win+V</span>
+        </div>
+        <input class="sim-search" id="simSearch" type="text" placeholder="Search clipboard (try: rust, json, #91)..." />
+        <div class="sim-tabs">
+          <button class="sim-tab active" data-tab="history" type="button">History</button>
+          <button class="sim-tab" data-tab="pinned" type="button">Pinned</button>
+          <button class="sim-tab" data-tab="snippets" type="button">Snippets</button>
+        </div>
+        <div class="sim-list" id="simList"></div>
+        <div class="sim-foot">
+          <span id="simStatus" class="sim-status">Click any item to simulate copy</span>
+          <span>Local only</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="container">
+      <div class="stats">
+        <div class="stat"><div class="stat-val">11.4 MiB</div><div class="stat-label">Resident Private Bytes</div></div>
+        <div class="stat"><div class="stat-val">145 ms</div><div class="stat-label">Cold UI First Tick</div></div>
+        <div class="stat"><div class="stat-val">9.9 MiB</div><div class="stat-label">Single Executable</div></div>
+        <div class="stat"><div class="stat-val">0</div><div class="stat-label">Cloud Calls / Trackers</div></div>
+      </div>
+    </section>
+
+    <section class="container section" id="showcase">
+      <div class="sec-head">
+        <div class="sec-kicker">Real App Screenshots</div>
+        <h2>Fluent utility. Native workspace.</h2>
+        <p>Every pixel rendered directly with <code>tiny-skia</code> in Rust — crisp rounded corners, instant hover states, and zero browser bloat.</p>
+      </div>
+      <div class="bento">
+        <article class="shot-card">
+          <img src="/assets/history-popup.png" alt="GLYPH Win+V History popup" loading="lazy" />
+          <div class="shot-cap">
+            <h3>Floating Win + V Popup</h3>
+            <p>No taskbar tab (<code>WS_EX_TOOLWINDOW</code>), auto-hides on unfocus, instant search with Vietnamese diacritic folding.</p>
+          </div>
+        </article>
+        <article class="shot-card">
+          <img src="/assets/pinned-manual.png" alt="GLYPH Pinned manual order" loading="lazy" />
+          <div class="shot-cap">
+            <h3>Manual Order & Drag-and-Drop</h3>
+            <p>Pin essentials and arrange them freely. Order persists in SQLite independently of copy timestamps.</p>
+          </div>
+        </article>
+        <article class="shot-card">
+          <img src="/assets/preview-workspace.png" alt="GLYPH Detached Preview Workspace" loading="lazy" />
+          <div class="shot-cap">
+            <h3>Selectable Preview Workspace</h3>
+            <p>Detached native window with full untruncated text. Drag-select and <code>Ctrl+C</code> without entering Edit mode.</p>
+          </div>
+        </article>
+        <article class="shot-card">
+          <img src="/assets/preview-json.png" alt="GLYPH Multi-tab JSON viewer" loading="lazy" />
+          <div class="shot-cap">
+            <h3>Multi-Tab Code & JSON Viewer</h3>
+            <p>Syntax highlighting for Rust, Python, JS/TS & JSON, one-click pretty/compact copy, and full-res image zoom.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="container section" id="benchmarks">
+      <div class="sec-head">
+        <div class="sec-kicker">Performance</div>
+        <h2>Built to stay resident all day.</h2>
+        <p>Actual measured release metrics vs typical Electron/WebView2 clipboard managers.</p>
+      </div>
+      <div class="bench-card">
+        <div class="bench-row">
+          <div class="bench-label"><span><strong>Idle Private Bytes</strong> · GLYPH</span><span>11.4 MiB</span></div>
+          <div class="bar-track"><div class="bar-fill bar-glyph" style="width: 7%"></div></div>
+          <div class="bench-label"><span>Typical Electron / WebView2 app</span><span>~180 MiB</span></div>
+          <div class="bar-track"><div class="bar-fill bar-other" style="width: 92%"></div></div>
+        </div>
+        <div class="bench-row">
+          <div class="bench-label"><span><strong>Cold UI First Tick</strong> · GLYPH</span><span>145 ms</span></div>
+          <div class="bar-track"><div class="bar-fill bar-glyph" style="width: 12%"></div></div>
+          <div class="bench-label"><span>Typical Electron / WebView2 app</span><span>~1,200 ms</span></div>
+          <div class="bar-track"><div class="bar-fill bar-other" style="width: 90%"></div></div>
+        </div>
+        <div class="bench-row">
+          <div class="bench-label"><span><strong>Binary Footprint</strong> · GLYPH</span><span>9.9 MiB</span></div>
+          <div class="bar-track"><div class="bar-fill bar-glyph" style="width: 9%"></div></div>
+          <div class="bench-label"><span>Typical Electron / WebView2 installer</span><span>~110 MiB</span></div>
+          <div class="bar-track"><div class="bar-fill bar-other" style="width: 88%"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="container section" id="features">
+      <div class="sec-head">
+        <div class="sec-kicker">Security & Engineering</div>
+        <h2>Private by architecture.</h2>
+        <p>Your clipboard holds passwords, tokens, and personal notes. GLYPH treats it accordingly.</p>
+      </div>
+      <div class="feat-grid">
+        <div class="feat">
+          <h3>DPAPI + AES-256-GCM</h3>
+          <p>Random 256-bit master key protected by Windows DPAPI. Payloads, source window titles, MIME types, and search projections are encrypted at rest.</p>
+        </div>
+        <div class="feat">
+          <h3>Smart Deduplication</h3>
+          <p>Re-copying an item reuses its ID, bumps <code>copy_count</code>, and moves it to the top of Recent — while preserving <code>created_at</code> and Pinned order.</p>
+        </div>
+        <div class="feat">
+          <h3>Independent Vault Domain</h3>
+          <p>Separate Argon2id key wrapping domain completely excluded from normal history, previews, and search indexes.</p>
+        </div>
+        <div class="feat">
+          <h3>OS Privacy & Secret Filter</h3>
+          <p>Respects <code>ExcludeClipboardContentFromMonitorProcessing</code> and blocks recognized secrets/tokens before persistence.</p>
+        </div>
+        <div class="feat">
+          <h3>Full-Res Image Pipeline</h3>
+          <p>Crisp thumbnails in History and full-resolution <code>CF_DIB</code> preview with Fit, 100%, zoom, Copy original, and Save image.</p>
+        </div>
+        <div class="feat">
+          <h3>Clean Win + V Takeover</h3>
+          <p>Optional installer disables native Windows Clipboard History while keeping <strong>Win + ;</strong> Emoji Picker working, with clean backup/restore on uninstall.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="container section" id="shortcuts">
+      <div class="sec-head">
+        <div class="sec-kicker">Keyboard-First</div>
+        <h2>Hands never leave the home row.</h2>
+      </div>
+      <div class="keys-grid">
+        <div class="key-row"><span>Toggle floating popup</span><kbd>Win + V</kbd></div>
+        <div class="key-row"><span>Paste selected item</span><kbd>Enter</kbd></div>
+        <div class="key-row"><span>Paste as plain text</span><kbd>Shift + Enter</kbd></div>
+        <div class="key-row"><span>Copy only (stay open)</span><kbd>Ctrl + Enter</kbd></div>
+        <div class="key-row"><span>Open Preview Workspace</span><kbd>Ctrl + O</kbd></div>
+        <div class="key-row"><span>Pin / Unpin item</span><kbd>Ctrl + P</kbd></div>
+        <div class="key-row"><span>Open context menu</span><kbd>Shift + F10</kbd></div>
+        <div class="key-row"><span>Switch tabs</span><kbd>Ctrl + 1..4</kbd></div>
+        <div class="key-row"><span>Open Settings</span><kbd>Ctrl + ,</kbd></div>
+        <div class="key-row"><span>Hide popup to tray</span><kbd>Esc</kbd></div>
+      </div>
+    </section>
+
+    <section class="container section">
+      <div class="cta-box">
+        <h2>Ready to refine your clipboard?</h2>
+        <p>Free, open source, MIT licensed. Built in Rust for Windows 10 & 11.</p>
+        <div class="hero-actions" style="justify-content: center;">
+          <a class="btn btn-primary" href="https://github.com/KanzuXHorizon/glyph-clipboard/releases/latest">Download GLYPH v0.1.0</a>
+          <a class="btn btn-ghost" href="https://github.com/KanzuXHorizon/glyph-clipboard" target="_blank" rel="noreferrer">Star on GitHub</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container foot-inner">
+      <div>© 2026 KanzuXHorizon · GLYPH is MIT licensed</div>
+      <div class="foot-links">
+        <a href="https://github.com/KanzuXHorizon/glyph-clipboard" target="_blank" rel="noreferrer">GitHub</a>
+        <a href="https://github.com/KanzuXHorizon/glyph-clipboard/releases" target="_blank" rel="noreferrer">Releases</a>
+        <a href="https://github.com/KanzuXHorizon/glyph-clipboard/issues" target="_blank" rel="noreferrer">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/app.js"></script>
+</body>
+</html>

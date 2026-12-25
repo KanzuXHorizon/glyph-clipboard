@@ -24,8 +24,22 @@ if (Get-ItemProperty -Path $runKey -Name "GLYPH" -ErrorAction SilentlyContinue) 
     Write-Host "Removed HKCU Run autostart entry."
 }
 
+# Restore Windows native Win+V Clipboard History setting if backed up.
+$cbKey = "HKCU:\Software\Microsoft\Clipboard"
+$dataDir = Join-Path $env:LOCALAPPDATA "glyph-clipboard"
+$backupFile = Join-Path $dataDir "clipboard_takeover_backup.txt"
+if (Test-Path $backupFile) {
+    $prev = (Get-Content $backupFile -Raw).Trim()
+    if ($prev -eq "ABSENT") {
+        Remove-ItemProperty -Path $cbKey -Name "EnableClipboardHistory" -ErrorAction SilentlyContinue
+    } elseif ($prev -match '^\d+$') {
+        Set-ItemProperty -Path $cbKey -Name "EnableClipboardHistory" -Value ([int]$prev) -Type DWord
+    }
+    Remove-Item -Force $backupFile -ErrorAction SilentlyContinue
+    Write-Host "Restored Windows native Clipboard History setting."
+}
+
 if ($RemoveData) {
-    $dataDir = Join-Path $env:LOCALAPPDATA "glyph-clipboard"
     if (Test-Path $dataDir) {
         Remove-Item -Recurse -Force $dataDir
         Write-Host "Removed user clipboard database: $dataDir"
