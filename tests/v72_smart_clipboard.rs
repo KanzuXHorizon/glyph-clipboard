@@ -145,4 +145,18 @@ mod smart_ui {
         drop(store);
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn image_fit_window_size_scales_down_4k_and_clamps_small_images() {
+        use glyph::ui::compute_image_fit_window_size;
+        // Small icon-like image does not blow up past min comfortable size
+        let small = compute_image_fit_window_size(120, 120, 1920.0, 1040.0);
+        assert_eq!(small.width, 560.0);
+        assert_eq!(small.height, 420.0);
+
+        // 4K screenshot fits cleanly inside 84% of 1920x1040 work area
+        let uhd = compute_image_fit_window_size(3840, 2160, 1920.0, 1040.0);
+        assert!(uhd.width <= 1920.0 * 0.84 + 1.0);
+        assert!(uhd.height <= 1040.0 * 0.84 + 1.0);
+    }
 }

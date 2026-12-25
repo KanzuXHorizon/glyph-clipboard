@@ -68,6 +68,7 @@ pub enum Message {
     ImageZoomStep(f32),
     ImageFitToggle,
     ImageActualSize,
+    FitWindowToImage,
     ImageLoaded(ClipId, Result<DecodedImage, String>),
     CopyOriginalImage(ClipId),
     SaveImageToDisk(ClipId),
@@ -2220,14 +2221,15 @@ pub fn render_preview_workspace<'a>(
         .and_then(|tab| state.items.iter().find(|it| it.id == tab.clip_id))
         .or_else(|| state.selected_item());
 
-    // Top tab strip + always-on-top pin toggle.
+    // Top tab strip with content-type icons, tab counter, and always-on-top toggle.
     let mut tab_row = row![].spacing(6).align_y(Alignment::Center);
     for (i, pt) in state.preview_tabs.iter().enumerate() {
         let active = i == state.active_preview_tab;
-        let label = state
-            .items
-            .iter()
-            .find(|it| it.id == pt.clip_id)
+        let item_ref = state.items.iter().find(|it| it.id == pt.clip_id);
+        let tab_icon = item_ref
+            .map(|it| kind_icon_data(it.kind))
+            .unwrap_or(ICON_TEXT);
+        let label = item_ref
             .map(|it| match it.kind {
                 SemanticKind::Image => "Screenshot".into(),
                 SemanticKind::Code => detect_language(&it.preview).label().to_string(),
@@ -2241,14 +2243,21 @@ pub fn render_preview_workspace<'a>(
         tab_row = tab_row.push(
             container(
                 row![
-                    button(text(label).size(12).color(fg))
-                        .on_press(Message::SwitchPreviewTab(i))
-                        .padding([5, 10])
-                        .style(move |_, _| button::Style {
-                            background: None,
-                            text_color: fg,
-                            ..Default::default()
-                        }),
+                    button(
+                        row![
+                            render_icon(tab_icon, 12.0, if active { t.accent } else { fg }),
+                            text(label).size(12).color(fg),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .on_press(Message::SwitchPreviewTab(i))
+                    .padding([5, 10])
+                    .style(move |_, _| button::Style {
+                        background: None,
+                        text_color: fg,
+                        ..Default::default()
+                    }),
                     icon_button(
                         ICON_CLOSE,
                         11.0,
@@ -2264,6 +2273,11 @@ pub fn render_preview_workspace<'a>(
         );
     }
     tab_row = tab_row.push(Space::with_width(Length::Fill));
+    tab_row = tab_row.push(
+        text(format!("{}/{}", state.preview_tabs.len(), crate::ui::state::MAX_PREVIEW_TABS))
+            .size(11)
+            .color(t.text_muted),
+    );
     tab_row = tab_row.push(choice_pill(
         if state.preview_always_on_top { "Pinned on top" } else { "Pin on top" },
         state.preview_always_on_top,
@@ -2335,14 +2349,29 @@ pub fn render_preview_workspace<'a>(
                     ))
                     .into()
                 };
+                let size_mib = (item.byte_len as f64) / (1024.0 * 1024.0);
+                let size_str = if size_mib >= 1.0 {
+                    format!("{size_mib:.2} MiB")
+                } else {
+                    format!("{:.0} KiB", (item.byte_len as f64) / 1024.0)
+                };
+                let ratio_str = if full.height > 0 {
+                    format!("{:.2}:1", full.width as f32 / full.height as f32)
+                } else {
+                    "".into()
+                };
+                let canvas_bg = Color::from_rgb8(13, 15, 20);
                 (
                     container(img_widget)
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .clip(true)
-                        .style(move |_| card_style(t.surface, t.border, 10.0))
+                        .style(move |_| card_style(canvas_bg, t.border, 12.0))
                         .into(),
-                    format!("{} × {} px · {} bytes", full.width, full.height, item.byte_len),
+                    format!(
+                        "{} × {} px · {} · {} · {}",
+                        full.width, full.height, ratio_str, size_str, item.source_app
+                    ),
                 )
             } else {
                 (
@@ -2356,6 +2385,15 @@ pub fn render_preview_workspace<'a>(
             };
 
             let zoom_pct = format!("{}%", (zoom * 100.0).round() as u32);
+
+            let info_bar = row![
+                render_icon(ICON_IMAGE, 13.0, t.accent),
+                text(dim_label).size(11.5).color(t.text_secondary),
+                Space::with_width(Length::Fill),
+                choice_pill("Fit window", false, t, Message::FitWindowToImage),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center);
 
             let toolbar = row![
                 button(text("Copy original").size(12).color(t.accent_on))
@@ -2373,8 +2411,6 @@ pub fn render_preview_workspace<'a>(
                     }),
                 choice_pill("Save image", false, t, Message::SaveImageToDisk(item.id)),
                 Space::with_width(Length::Fill),
-                text(dim_label).size(11).color(t.text_muted),
-                Space::with_width(10),
                 choice_pill("−", false, t, Message::ImageZoomStep(-0.25)),
                 choice_pill_owned(zoom_pct, !fit, t, Message::ImageActualSize),
                 choice_pill("+", false, t, Message::ImageZoomStep(0.25)),
@@ -2383,7 +2419,7 @@ pub fn render_preview_workspace<'a>(
             .spacing(6)
             .align_y(Alignment::Center);
 
-            column![canvas, toolbar].spacing(10).height(Length::Fill).into()
+            column![info_bar, canvas, toolbar].spacing(10).height(Length::Fill).into()
         }
         Some(item) => {
             let meta_row = row![

@@ -444,21 +444,29 @@ impl GlyphApp {
 
         // Open or focus independent native PreviewWorkspace HWND (History stays intact).
         let win_task = if let Some(pid) = self.preview_window {
-            window::gain_focus(pid)
+            let focus = window::gain_focus(pid);
+            if let Some(full) = self.full_images.get(&clip_id) {
+                Task::batch([focus, self.fit_preview_window_to_image(pid, full.width, full.height)])
+            } else {
+                focus
+            }
         } else {
-            let (px, py, pw, ph) = self.preview_geometry;
-            let position = match (px, py) {
-                (Some(x), Some(y)) => window::Position::Specific(Point::new(x, y)),
-                _ => window::Position::Default,
-            };
+            let work = primary_work_area();
+            let (px, py, mut pw, mut ph) = self.preview_geometry;
+            if let Some(full) = self.full_images.get(&clip_id) {
+                let s = compute_image_fit_window_size(full.width, full.height, work.2, work.3);
+                pw = s.width;
+                ph = s.height;
+            }
+            let position = sanitize_window_position(px, py, pw, ph, work);
             let level = if self.state.preview_always_on_top {
                 window::Level::AlwaysOnTop
             } else {
                 window::Level::Normal
             };
             let (pid, open_t) = window::open(window::Settings {
-                size: Size::new(pw.max(420.0), ph.max(320.0)),
-                min_size: Some(Size::new(420.0, 320.0)),
+                size: Size::new(pw.max(480.0), ph.max(360.0)),
+                min_size: Some(Size::new(480.0, 360.0)),
                 position,
                 decorations: true,
                 resizable: true,
@@ -472,6 +480,17 @@ impl GlyphApp {
         };
 
         Task::batch([win_task, load_task])
+    }
+
+    fn fit_preview_window_to_image(&self, pid: window::Id, img_w: u32, img_h: u32) -> Task<Message> {
+        let work = primary_work_area();
+        let target = compute_image_fit_window_size(img_w, img_h, work.2, work.3);
+        let cx = work.0 + (work.2 - target.width) * 0.5;
+        let cy = work.1 + (work.3 - target.height) * 0.5;
+        Task::batch([
+            window::resize(pid, target),
+            window::move_to(pid, Point::new(cx.max(work.0), cy.max(work.1))),
+        ])
     }
 
     fn ensure_full_image_loaded(&mut self, clip_id: ClipId) -> Task<Message> {
@@ -707,12 +726,16 @@ impl GlyphApp {
             Message::ImageLoaded(id, res) => {
                 match res {
                     Ok(decoded) => {
+                        let (dw, dh) = (decoded.width, decoded.height);
                         self.full_images.insert(id, decoded);
                         if let Some(tab) =
                             self.state.preview_tabs.iter_mut().find(|t| t.clip_id == id)
                         {
                             tab.image_view.loading = false;
                             tab.image_view.error = None;
+                        }
+                        if let Some(pid) = self.preview_window {
+                            return self.fit_preview_window_to_image(pid, dw, dh);
                         }
                     }
                     Err(e) => {
@@ -722,6 +745,17 @@ impl GlyphApp {
                             tab.image_view.loading = false;
                             tab.image_view.error = Some(e);
                         }
+                    }
+                }
+                Task::none()
+            }
+            Message::FitWindowToImage => {
+                if let (Some(pid), Some(tab)) = (
+                    self.preview_window,
+                    self.state.preview_tabs.get(self.state.active_preview_tab),
+                ) {
+                    if let Some(full) = self.full_images.get(&tab.clip_id) {
+                        return self.fit_preview_window_to_image(pid, full.width, full.height);
                     }
                 }
                 Task::none()
@@ -1567,6 +1601,9 @@ fn map_key(key: Key, mods: Modifiers) -> Option<Message> {
         }
         Key::Character("o") if mods.control() => Some(Message::TogglePreview),
         Key::Character("g") if mods.control() => Some(Message::ToggleViewLayout),
+        Key::Character("0") if mods.control() => Some(Message::ImageFitToggle),
+        Key::Character("=") if mods.control() => Some(Message::ImageZoomStep(0.25)),
+        Key::Character("-") if mods.control() => Some(Message::ImageZoomStep(-0.25)),
         Key::Character("z") if mods.control() => Some(Message::UndoDelete),
         Key::Character("p") if mods.control() => Some(Message::TogglePin),
         Key::Character(",") if mods.control() => Some(Message::ToggleSettings),
@@ -1658,6 +1695,75 @@ fn apply_skip_taskbar_to_title(title: &str) {
     };
     unsafe {
         let _ = EnumWindows(Some(cb), LPARAM(&ctx as *const _ as isize));
+    }
+}
+
+/// Computes the ideal Preview window size that fits `img_w x img_h` crisply within
+/// 84% of the monitor work area without upscaling tiny images or overflowing the taskbar.
+pub fn compute_image_fit_window_size(img_w: u32, img_h: u32, work_w: f32, work_h: f32) -> Size {
+    const CHROME_W: f32 = 48.0;
+    const CHROME_H: f32 = 152.0;
+    let max_w = (work_w * 0.84).max(560.0);
+    let max_h = (work_h * 0.84).max(420.0);
+    let avail_w = (max_w - CHROME_W).max(320.0);
+    let avail_h = (max_h - CHROME_H).max(240.0);
+    let iw = img_w.max(1) as f32;
+    let ih = img_h.max(1) as f32;
+    let scale = (avail_w / iw).min(avail_h / ih).min(1.0);
+    let w = (iw * scale + CHROME_W).clamp(560.0, max_w);
+    let h = (ih * scale + CHROME_H).clamp(420.0, max_h);
+    Size::new(w.round(), h.round())
+}
+
+/// Ensures the Preview window always opens inside the visible primary work area
+/// (never lost off-screen after disconnecting a monitor).
+pub fn sanitize_window_position(
+    saved_x: Option<f32>,
+    saved_y: Option<f32>,
+    w: f32,
+    h: f32,
+    work: (f32, f32, f32, f32),
+) -> window::Position {
+    let (wl, wt, ww, wh) = work;
+    if let (Some(x), Some(y)) = (saved_x, saved_y) {
+        let min_x = wl - 20.0;
+        let max_x = wl + ww - 120.0;
+        let min_y = wt - 10.0;
+        let max_y = wt + wh - 100.0;
+        if x >= min_x && x <= max_x && y >= min_y && y <= max_y {
+            let cx = x.clamp(wl, (wl + ww - w).max(wl));
+            let cy = y.clamp(wt, (wt + wh - h).max(wt));
+            return window::Position::Specific(Point::new(cx, cy));
+        }
+    }
+    let cx = wl + ((ww - w) * 0.5).max(0.0);
+    let cy = wt + ((wh - h) * 0.5).max(0.0);
+    window::Position::Specific(Point::new(cx.round(), cy.round()))
+}
+
+fn primary_work_area() -> (f32, f32, f32, f32) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut rc = RECT::default();
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut rc as *mut _ as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    if ok.is_ok() && (rc.right - rc.left) > 200 && (rc.bottom - rc.top) > 200 {
+        (
+            rc.left as f32,
+            rc.top as f32,
+            (rc.right - rc.left) as f32,
+            (rc.bottom - rc.top) as f32,
+        )
+    } else {
+        (0.0, 0.0, 1440.0, 860.0)
     }
 }
 
